@@ -1889,3 +1889,175 @@ func TestLoadStoreSignExtended(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadStoreRegisterOffset(t *testing.T) {
+	const (
+		base = uint32(EWRAMRegion)
+		rd   = 0
+		rb   = 1
+		ro   = 2
+
+		decoyAddr = base + 0x40
+		decoyWord = uint32(0xCAFEBABE)
+
+		initialCPSR CPSR = 0x0000003F | CPSR(thumbTestNZCV)
+	)
+
+	tests := []struct {
+		name       string
+		op         uint32
+		offset     uint32
+		initialRd  uint32
+		memory     uint32
+		wantRd     uint32
+		wantMemory uint32
+		reason     string
+	}{
+		{
+			name:       "STR stores full word",
+			op:         0x0,
+			offset:     4,
+			initialRd:  0xDEADBEEF,
+			memory:     0x12345678,
+			wantRd:     0xDEADBEEF,
+			wantMemory: 0xDEADBEEF,
+			reason:     "STR writes all 32 bits of Rd to Rb + Ro and preserves Rd",
+		},
+		{
+			name:       "STR aligns misaligned address",
+			op:         0x0,
+			offset:     6,
+			initialRd:  0xDEADBEEF,
+			memory:     0x12345678,
+			wantRd:     0xDEADBEEF,
+			wantMemory: 0xDEADBEEF,
+			reason:     "STR clears address bits 1-0 and writes the unrotated word",
+		},
+		{
+			name:       "STRB stores low byte only",
+			op:         0x1,
+			offset:     5,
+			initialRd:  0xDEADBEEF,
+			memory:     0x12345678,
+			wantRd:     0xDEADBEEF,
+			wantMemory: 0x1234EF78,
+			reason:     "STRB writes the low byte of Rd to Rb + Ro and leaves the other three bytes alone",
+		},
+		{
+			name:       "LDR loads aligned word",
+			op:         0x2,
+			offset:     4,
+			initialRd:  decoyAddr,
+			memory:     0x12345678,
+			wantRd:     0x12345678,
+			wantMemory: 0x12345678,
+			reason:     "LDR reads the 32-bit word at Rb + Ro",
+		},
+		{
+			name:       "LDR rotates at address+1",
+			op:         0x2,
+			offset:     5,
+			initialRd:  decoyAddr,
+			memory:     0x12345678,
+			wantRd:     0x78123456,
+			wantMemory: 0x12345678,
+			reason:     "LDR reads the aligned word and rotates it right by 8",
+		},
+		{
+			name:       "LDR rotates at address+2",
+			op:         0x2,
+			offset:     6,
+			initialRd:  decoyAddr,
+			memory:     0x12345678,
+			wantRd:     0x56781234,
+			wantMemory: 0x12345678,
+			reason:     "LDR reads the aligned word and rotates it right by 16",
+		},
+		{
+			name:       "LDR rotates at address+3",
+			op:         0x2,
+			offset:     7,
+			initialRd:  decoyAddr,
+			memory:     0x12345678,
+			wantRd:     0x34567812,
+			wantMemory: 0x12345678,
+			reason:     "LDR reads the aligned word and rotates it right by 24",
+		},
+		{
+			name:       "LDRB loads addressed byte",
+			op:         0x3,
+			offset:     7,
+			initialRd:  decoyAddr,
+			memory:     0x12345678,
+			wantRd:     0x00000012,
+			wantMemory: 0x12345678,
+			reason:     "The byte at Rb + Ro is 0x12 (little-endian, highest byte of the word)",
+		},
+		{
+			name:       "LDRB zero extends byte with bit 7 set",
+			op:         0x3,
+			offset:     4,
+			initialRd:  decoyAddr,
+			memory:     0x12345680,
+			wantRd:     0x00000080,
+			wantMemory: 0x12345680,
+			reason:     "LDRB clears the upper 24 bits and does not sign extend",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			memory := &Memory{
+				EWRam: make([]byte, 256*1024),
+			}
+			c := CPU{
+				Memory:    memory,
+				Registers: &Registers{},
+				Bus:       NewBus(memory),
+			}
+
+			for index := range c.Registers.Common {
+				c.Registers.Common[index] = 0xA0000000 + uint32(index)
+			}
+			c.Registers.Common[rd] = tt.initialRd
+			c.Registers.Common[rb] = base
+			c.Registers.Common[ro] = tt.offset
+			c.Registers.CPSR = initialCPSR
+
+			c.Bus.Write32(decoyAddr, decoyWord)
+			c.Bus.Write32(decoyAddr+4, decoyWord)
+
+			alignedAddr := (base + tt.offset) &^ 3
+			c.Bus.Write32(alignedAddr, tt.memory)
+
+			wantRegisters := c.Registers.Common
+			wantRegisters[rd] = tt.wantRd
+
+			opcode := uint32(0x5000) | tt.op<<10 | ro<<6 | rb<<3 | rd
+			c.LoadStoreWithRegisterOffset(opcode)
+
+			for index, expected := range wantRegisters {
+				if got := c.Registers.Common[index]; got != expected {
+					t.Errorf(
+						"R%d mismatch (opcode=%#04x)\nReason: %s\nExpected: %#08x\nGot:      %#08x",
+						index, opcode, tt.reason, expected, got,
+					)
+				}
+			}
+
+			if got := c.Bus.Read32(alignedAddr); got != tt.wantMemory {
+				t.Errorf(
+					"Memory mismatch at %#08x (opcode=%#04x)\nReason: %s\nExpected: %#08x\nGot:      %#08x",
+					alignedAddr, opcode, tt.reason, tt.wantMemory, got,
+				)
+			}
+
+			if got := c.Registers.CPSR; got != initialCPSR {
+				t.Errorf(
+					"CPSR mismatch (opcode=%#04x)\nReason: The instruction preserves CPSR\nExpected: %#08x\nGot:      %#08x",
+					opcode, initialCPSR, got,
+				)
+			}
+		})
+	}
+}

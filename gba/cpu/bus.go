@@ -169,15 +169,13 @@ func (b *Bus) Read16(addr uint32) uint16 {
 // Reads should be word aligned
 func (b *Bus) Read32(addr uint32) uint32 {
 	// clear the last 2 bits to make it divisible by 4
-	addr &^= 0x11
+	addr &^= 0x3
 
 	// Lowest memory address contains the LSB
-	b0 := b.Read8(addr)
-	b1 := b.Read8(addr + 1)
-	b2 := b.Read8(addr + 2)
-	b3 := b.Read8(addr + 3)
+	hw0 := b.Read16(addr)
+	hw1 := b.Read16(addr + 2)
 
-	return uint32(b0) | uint32(b1<<8) | uint32(b2<<16) | uint32(b3<<24)
+	return uint32(hw0) | uint32(hw1)<<16
 }
 
 // BIOS -> Write only
@@ -210,7 +208,11 @@ func (b *Bus) Write8(addr uint32, val uint8) {
 }
 
 func (b *Bus) Write32(addr uint32, val uint32) {
-	// TODO: Implement
+	// word align the given addr and call write16 twice
+	addr &^= 3
+	// since little endian, lower hw first
+	b.Write16(addr, uint16(val))
+	b.Write16(addr+2, uint16(val>>16))
 }
 
 func (b *Bus) Write16(addr uint32, val uint16) {

@@ -600,3 +600,35 @@ func (c *CPU) LoadStoreSignExtended(opcode uint16) {
 		}
 	}
 }
+
+// Load/Store with register offset
+func (c *CPU) LoadStoreWithRegisterOffset(opcode uint32) {
+	var (
+		rd = opcode & 0x7
+		rb = (opcode >> 3) & 0x7
+		ro = (opcode >> 6) & 0x7
+		op = (opcode >> 10) & 0x3
+	)
+
+	switch op {
+	// STR
+	case 0x0:
+		loc := c.Registers.Common[rb] + c.Registers.Common[ro]
+		c.Bus.Write32(loc, uint32(c.Registers.Common[rd]))
+	// STRB
+	case 0x1:
+		loc := c.Registers.Common[rb] + c.Registers.Common[ro]
+		c.Bus.Write8(loc, uint8(c.Registers.Common[rd]))
+	// LDR
+	case 0x2:
+		// for LDR, in addition to loading, we need to rotate right by 8 * (value[loc] & 3) after reading the word aligned 32 bits
+		loc := c.Registers.Common[rb] + c.Registers.Common[ro]
+		locAligned := loc &^ 3 // word align
+		val := uint32(c.Bus.Read32(locAligned))
+		c.Registers.Common[rd] = bits.RotateLeft32(val, -int((loc&3)*8))
+	// LDRB
+	case 0x3:
+		loc := c.Registers.Common[rb] + c.Registers.Common[ro]
+		c.Registers.Common[rd] = uint32(c.Bus.Read8(loc))
+	}
+}
