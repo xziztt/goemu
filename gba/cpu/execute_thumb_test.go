@@ -3644,3 +3644,114 @@ func TestConditionalBranch(t *testing.T) {
 		})
 	}
 }
+
+func TestUnconditionalBranch(t *testing.T) {
+	const (
+		pc = 15
+
+		pcLead    = uint32(4)
+		instrAddr = uint32(0x08000800)
+
+		initialCPSR = CPSR(0x0000003F) | CPSR(thumbTestNZCV)
+	)
+
+	tests := []struct {
+		name       string
+		reason     string
+		offset     uint16
+		byteOffset int32
+	}{
+		{
+			name:       "Offset zero",
+			reason:     "An offset of 0 branches to PC itself ($+4)",
+			offset:     0x000,
+			byteOffset: 0,
+		},
+		{
+			name:       "Small forward offset",
+			reason:     "Offset 3 should branch 6 bytes past PC",
+			offset:     0x003,
+			byteOffset: 6,
+		},
+		{
+			name:       "Small backward offset",
+			reason:     "Offset 0x7FF is -1 in 11 bits and should branch 2 bytes before PC",
+			offset:     0x7FF,
+			byteOffset: -2,
+		},
+		{
+			name:       "Forward offset with bit 7 set",
+			reason:     "Offset 0x0FF is +255 in 11 bits; sign-extending from 8 bits would wrongly make it -1",
+			offset:     0x0FF,
+			byteOffset: 510,
+		},
+		{
+			name:       "Forward offset above 8 bits",
+			reason:     "Offset 0x100 is +256 and should branch 512 bytes past PC; masking to 8 bits would drop it",
+			offset:     0x100,
+			byteOffset: 512,
+		},
+		{
+			name:       "Backward offset",
+			reason:     "Offset 0x7F0 is -16 and should branch 32 bytes before PC",
+			offset:     0x7F0,
+			byteOffset: -32,
+		},
+		{
+			name:       "Maximum forward offset",
+			reason:     "Offset 0x3FF is +1023 and should branch 2046 bytes past PC",
+			offset:     0x3FF,
+			byteOffset: 2046,
+		},
+		{
+			name:       "Maximum backward offset",
+			reason:     "Offset 0x400 is -1024 and should branch 2048 bytes before PC",
+			offset:     0x400,
+			byteOffset: -2048,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			memory := &Memory{
+				EWRam: make([]byte, 256*1024),
+				IWRam: make([]byte, 32*1024),
+			}
+
+			c := &CPU{
+				Memory:    memory,
+				Registers: &Registers{},
+				Bus:       NewBus(memory),
+			}
+
+			for i := range c.Registers.Common {
+				c.Registers.Common[i] = 0xA0000000 + uint32(i)
+			}
+			c.Registers.Common[pc] = instrAddr + pcLead
+			c.Registers.CPSR = initialCPSR
+
+			wantRegisters := c.Registers.Common
+			wantRegisters[pc] = instrAddr + 4 + uint32(tt.byteOffset)
+
+			opcode := uint16(0xE000) | tt.offset
+
+			c.UnconditionalBranch(opcode)
+
+			for i, want := range wantRegisters {
+				if got := c.Registers.Common[i]; got != want {
+					t.Errorf(
+						"Reason: %s\nRegister R%d mismatch (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+						tt.reason, i, opcode, want, got,
+					)
+				}
+			}
+
+			if c.Registers.CPSR != initialCPSR {
+				t.Errorf(
+					"Reason: %s\nCPSR mismatch (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+					tt.reason, opcode, initialCPSR, c.Registers.CPSR,
+				)
+			}
+		})
+	}
+}

@@ -931,3 +931,8 @@ func (c *CPU) ConditionalBranch(opcode uint16) {
 		}
 	}
 }
+
+func (c *CPU) UnconditionalBranch(opcode uint16) {
+	nn := opcode & 0x7FF
+	c.Registers.Common[PC] = c.Registers.Common[PC] + 2*uint32(int32(uint32(nn)<<21)>>21)
+}
