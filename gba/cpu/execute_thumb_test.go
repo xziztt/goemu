@@ -2694,3 +2694,155 @@ func TestLoadStoreSPRelative(t *testing.T) {
 		})
 	}
 }
+
+func TestGetRelativeAddress(t *testing.T) {
+	const (
+		rd = 5
+		sp = 13
+		pc = 15
+
+		pcLead = uint32(4)
+
+		opPC = uint16(0b0)
+		opSP = uint16(0b1)
+
+		defaultInstrAddr = uint32(0x08000100)
+		defaultSP        = uint32(0x03007F00)
+		initialCPSR      = CPSR(0x0000003F) | CPSR(thumbTestNZCV)
+		initialValue     = uint32(0x12345678)
+	)
+
+	tests := []struct {
+		name      string
+		reason    string
+		op        uint16
+		instrAddr uint32
+		sp        uint32
+		field     uint16
+		wantValue uint32
+	}{
+		{
+			name:      "ADD PC uses instruction address plus four",
+			reason:    "Rd should be ($+4) when nn is zero and $+4 is already word aligned",
+			op:        opPC,
+			instrAddr: 0x08000100,
+			field:     0,
+			wantValue: 0x08000104,
+		},
+		{
+			name:      "ADD PC clears bit 1 of PC",
+			reason:    "Rd should be (($+4) AND NOT 2) when $ is not word aligned",
+			op:        opPC,
+			instrAddr: 0x08000102,
+			field:     0,
+			wantValue: 0x08000104,
+		},
+		{
+			name:      "ADD PC scales immediate offset by four",
+			reason:    "The 8-bit field should be multiplied by four",
+			op:        opPC,
+			instrAddr: 0x08000100,
+			field:     1,
+			wantValue: 0x08000108,
+		},
+		{
+			name:      "ADD PC maximum immediate offset",
+			reason:    "The maximum offset is 255 * 4 = 1020, added to the word-aligned PC",
+			op:        opPC,
+			instrAddr: 0x08000102,
+			field:     255,
+			wantValue: 0x08000500,
+		},
+		{
+			name:      "ADD SP with zero offset",
+			reason:    "Rd should equal SP when nn is zero",
+			op:        opSP,
+			sp:        0x03007F00,
+			field:     0,
+			wantValue: 0x03007F00,
+		},
+		{
+			name:      "ADD SP scales immediate offset by four",
+			reason:    "The 8-bit field should be multiplied by four",
+			op:        opSP,
+			sp:        0x03007F00,
+			field:     1,
+			wantValue: 0x03007F04,
+		},
+		{
+			name:      "ADD SP maximum immediate offset",
+			reason:    "The maximum offset is 255 * 4 = 1020",
+			op:        opSP,
+			sp:        0x03007F00,
+			field:     255,
+			wantValue: 0x030082FC,
+		},
+		{
+			name:      "ADD SP does not align SP",
+			reason:    "Only the PC form clears bit 1; the SP form uses SP as-is",
+			op:        opSP,
+			sp:        0x03007F02,
+			field:     1,
+			wantValue: 0x03007F06,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			memory := &Memory{
+				EWRam: make([]byte, 256*1024),
+			}
+
+			c := &CPU{
+				Memory:    memory,
+				Registers: &Registers{},
+				Bus:       NewBus(memory),
+			}
+
+			instrAddr := tt.instrAddr
+			if instrAddr == 0 {
+				instrAddr = defaultInstrAddr
+			}
+
+			spValue := tt.sp
+			if spValue == 0 {
+				spValue = defaultSP
+			}
+
+			for i := range c.Registers.Common {
+				c.Registers.Common[i] = 0xA0000000 + uint32(i)
+			}
+
+			c.Registers.Common[rd] = initialValue
+			c.Registers.Common[sp] = spValue
+			c.Registers.Common[pc] = instrAddr + pcLead
+			c.Registers.CPSR = initialCPSR
+
+			wantRegisters := c.Registers.Common
+			wantRegisters[rd] = tt.wantValue
+
+			opcode := uint16(0xA000) |
+				(tt.op << 11) |
+				(rd << 8) |
+				tt.field
+
+			c.GetRelativeAddress(opcode)
+
+			for i, want := range wantRegisters {
+				if got := c.Registers.Common[i]; got != want {
+					t.Errorf(
+						"Reason: %s\nRegister R%d mismatch (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+						tt.reason, i, opcode, want, got,
+					)
+				}
+			}
+
+			if c.Registers.CPSR != initialCPSR {
+				t.Errorf(
+					"Reason: %s\nCPSR mismatch (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+					tt.reason, opcode, initialCPSR, c.Registers.CPSR,
+				)
+			}
+		})
+	}
+}

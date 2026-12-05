@@ -725,3 +725,23 @@ func (c *CPU) LoadStoreSPRelative(opcode uint16) {
 		c.Registers.Common[rd] = bits.RotateLeft32(val, -int((loc&0x3)*8))
 	}
 }
+
+// THUMB 12: get relative address
+func (c *CPU) GetRelativeAddress(opcode uint16) {
+	var (
+		nn = opcode & 0xFF
+		rd = (opcode >> 8) & 0x7
+		op = (opcode >> 11) & 0x1
+	)
+
+	switch op {
+	case 0x0:
+		nn = (nn << 2)
+		val := (c.Registers.Common[PC] &^ 2) + uint32(nn)
+		c.Registers.Common[rd] = val
+	case 0x1:
+		nn = (nn << 2)
+		val := c.Registers.Common[SP] + uint32(nn)
+		c.Registers.Common[rd] = val
+	}
+}
