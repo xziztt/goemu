@@ -858,3 +858,76 @@ func (c *CPU) MultipleLoadStore(opcode uint16) {
 		}
 	}
 }
+
+// THUMB 16: conditional branch
+
+func (c *CPU) ConditionalBranch(opcode uint16) {
+	var (
+		nn = opcode & 0xFF
+		op = (opcode >> 8) & 0xF
+	)
+
+	switch op {
+	// BEQ
+	case 0x0:
+		if c.Registers.GetCPSRBit(Z) == 1 {
+			c.Registers.Common[PC] = c.Registers.Common[PC] + 2*uint32(int32(int8(nn)))
+		}
+	// BNE
+	case 0x1:
+		if c.Registers.GetCPSRBit(Z) == 0 {
+			c.Registers.Common[PC] = c.Registers.Common[PC] + 2*uint32(int32(int8(nn)))
+		}
+	// BCS/BHS
+	case 0x2:
+		if c.Registers.GetCPSRBit(C) == 1 {
+			c.Registers.Common[PC] = c.Registers.Common[PC] + 2*uint32(int32(int8(nn)))
+		}
+	case 0x3:
+		if c.Registers.GetCPSRBit(C) == 0 {
+			c.Registers.Common[PC] = c.Registers.Common[PC] + 2*uint32(int32(int8(nn)))
+		}
+	// BMI
+	case 0x4:
+		if c.Registers.GetCPSRBit(N) == 1 {
+			c.Registers.Common[PC] = c.Registers.Common[PC] + 2*uint32(int32(int8(nn)))
+		}
+		// BPL
+	case 0x5:
+		if c.Registers.GetCPSRBit(N) == 0 {
+			c.Registers.Common[PC] = c.Registers.Common[PC] + 2*uint32(int32(int8(nn)))
+		}
+	case 0x6:
+		if c.Registers.GetCPSRBit(V) == 1 {
+			c.Registers.Common[PC] = c.Registers.Common[PC] + 2*uint32(int32(int8(nn)))
+		}
+	case 0x7:
+		if c.Registers.GetCPSRBit(V) == 0 {
+			c.Registers.Common[PC] = c.Registers.Common[PC] + 2*uint32(int32(int8(nn)))
+		}
+	case 0x8:
+		if c.Registers.GetCPSRBit(Z) == 0 && c.Registers.GetCPSRBit(C) == 1 {
+			c.Registers.Common[PC] = c.Registers.Common[PC] + 2*uint32(int32(int8(nn)))
+		}
+	case 0x9:
+		if c.Registers.GetCPSRBit(C) == 0 || c.Registers.GetCPSRBit(Z) == 1 {
+			c.Registers.Common[PC] = c.Registers.Common[PC] + 2*uint32(int32(int8(nn)))
+		}
+	case 0xA:
+		if c.Registers.GetCPSRBit(N) == c.Registers.GetCPSRBit(V) {
+			c.Registers.Common[PC] = c.Registers.Common[PC] + 2*uint32(int32(int8(nn)))
+		}
+	case 0xB:
+		if c.Registers.GetCPSRBit(N) != c.Registers.GetCPSRBit(V) {
+			c.Registers.Common[PC] = c.Registers.Common[PC] + 2*uint32(int32(int8(nn)))
+		}
+	case 0xC:
+		if (c.Registers.GetCPSRBit(N) == c.Registers.GetCPSRBit(V)) && c.Registers.GetCPSRBit(Z) == 0 {
+			c.Registers.Common[PC] = c.Registers.Common[PC] + 2*uint32(int32(int8(nn)))
+		}
+	case 0xD:
+		if (c.Registers.GetCPSRBit(N) != c.Registers.GetCPSRBit(V)) || c.Registers.GetCPSRBit(Z) == 1 {
+			c.Registers.Common[PC] = c.Registers.Common[PC] + 2*uint32(int32(int8(nn)))
+		}
+	}
+}

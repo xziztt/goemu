@@ -3498,3 +3498,149 @@ func TestMultipleLoadStore(t *testing.T) {
 		})
 	}
 }
+
+func TestConditionalBranch(t *testing.T) {
+	const (
+		pc = 15
+
+		pcLead    = uint32(4)
+		instrAddr = uint32(0x08000200)
+
+		flagN = uint32(0b1000)
+		flagZ = uint32(0b0100)
+		flagC = uint32(0b0010)
+		flagV = uint32(0b0001)
+
+		defaultOffset     = uint16(0x10)
+		defaultByteOffset = int32(32)
+	)
+
+	run := func(t *testing.T, reason string, cond uint16, nzcv uint32, offset uint16, byteOffset int32, taken bool) {
+		memory := &Memory{
+			EWRam: make([]byte, 256*1024),
+			IWRam: make([]byte, 32*1024),
+		}
+
+		c := &CPU{
+			Memory:    memory,
+			Registers: &Registers{},
+			Bus:       NewBus(memory),
+		}
+
+		for i := range c.Registers.Common {
+			c.Registers.Common[i] = 0xA0000000 + uint32(i)
+		}
+		c.Registers.Common[pc] = instrAddr + pcLead
+
+		initialCPSR := CPSR(0x0000003F) | CPSR(nzcv<<28)
+		c.Registers.CPSR = initialCPSR
+
+		wantRegisters := c.Registers.Common
+		if taken {
+			wantRegisters[pc] = instrAddr + 4 + uint32(byteOffset)
+		}
+
+		opcode := uint16(0xD000) |
+			(cond << 8) |
+			offset
+
+		c.ConditionalBranch(opcode)
+
+		for i, want := range wantRegisters {
+			if got := c.Registers.Common[i]; got != want {
+				t.Errorf(
+					"Reason: %s\nRegister R%d mismatch (opcode=%#04x, NZCV=%04b)\nExpected: %#08X\nGot:      %#08X",
+					reason, i, opcode, nzcv, want, got,
+				)
+			}
+		}
+
+		if c.Registers.CPSR != initialCPSR {
+			t.Errorf(
+				"Reason: %s\nCPSR mismatch (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+				reason, opcode, initialCPSR, c.Registers.CPSR,
+			)
+		}
+	}
+
+	conditionTests := []struct {
+		name   string
+		reason string
+		cond   uint16
+		nzcv   uint32
+		taken  bool
+	}{
+		{"BEQ taken when Z set", "BEQ branches when Z=1", 0x0, flagZ, true},
+		{"BEQ not taken when Z clear", "BEQ does not branch when Z=0", 0x0, 0, false},
+
+		{"BNE taken when Z clear", "BNE branches when Z=0", 0x1, 0, true},
+		{"BNE not taken when Z set", "BNE does not branch when Z=1", 0x1, flagZ, false},
+
+		{"BCS taken when C set", "BCS branches when C=1", 0x2, flagC, true},
+		{"BCS not taken when C clear", "BCS does not branch when C=0", 0x2, 0, false},
+
+		{"BCC taken when C clear", "BCC branches when C=0", 0x3, 0, true},
+		{"BCC not taken when C set", "BCC does not branch when C=1", 0x3, flagC, false},
+
+		{"BMI taken when N set", "BMI branches when N=1", 0x4, flagN, true},
+		{"BMI not taken when N clear", "BMI does not branch when N=0", 0x4, 0, false},
+
+		{"BPL taken when N clear", "BPL branches when N=0", 0x5, 0, true},
+		{"BPL not taken when N set", "BPL does not branch when N=1", 0x5, flagN, false},
+
+		{"BVS taken when V set", "BVS branches when V=1", 0x6, flagV, true},
+		{"BVS not taken when V clear", "BVS does not branch when V=0", 0x6, 0, false},
+
+		{"BVC taken when V clear", "BVC branches when V=0", 0x7, 0, true},
+		{"BVC not taken when V set", "BVC does not branch when V=1", 0x7, flagV, false},
+
+		{"BHI taken when C set and Z clear", "BHI branches when C=1 and Z=0", 0x8, flagC, true},
+		{"BHI not taken when Z set", "BHI does not branch when Z=1, even with C=1", 0x8, flagC | flagZ, false},
+		{"BHI not taken when C clear", "BHI does not branch when C=0", 0x8, 0, false},
+
+		{"BLS taken when C clear", "BLS branches when C=0", 0x9, 0, true},
+		{"BLS taken when Z set", "BLS branches when Z=1, even with C=1", 0x9, flagC | flagZ, true},
+		{"BLS not taken when C set and Z clear", "BLS does not branch when C=1 and Z=0", 0x9, flagC, false},
+
+		{"BGE taken when N and V both set", "BGE branches when N=V (both 1)", 0xA, flagN | flagV, true},
+		{"BGE taken when N and V both clear", "BGE branches when N=V (both 0)", 0xA, 0, true},
+		{"BGE not taken when N differs from V", "BGE does not branch when N!=V", 0xA, flagN, false},
+
+		{"BLT taken when N set and V clear", "BLT branches when N!=V", 0xB, flagN, true},
+		{"BLT taken when N clear and V set", "BLT branches when N!=V", 0xB, flagV, true},
+		{"BLT not taken when N equals V", "BLT does not branch when N=V", 0xB, flagN | flagV, false},
+
+		{"BGT taken when Z clear and N equals V", "BGT branches when Z=0 and N=V", 0xC, flagN | flagV, true},
+		{"BGT not taken when Z set", "BGT does not branch when Z=1, even with N=V", 0xC, flagZ, false},
+		{"BGT not taken when N differs from V", "BGT does not branch when N!=V", 0xC, flagV, false},
+
+		{"BLE taken when Z set", "BLE branches when Z=1, even with N=V", 0xD, flagZ, true},
+		{"BLE taken when N differs from V", "BLE branches when N!=V", 0xD, flagN, true},
+		{"BLE not taken when Z clear and N equals V", "BLE does not branch when Z=0 and N=V", 0xD, 0, false},
+	}
+
+	for _, tt := range conditionTests {
+		t.Run(tt.name, func(t *testing.T) {
+			run(t, tt.reason, tt.cond, tt.nzcv, defaultOffset, defaultByteOffset, tt.taken)
+		})
+	}
+
+	offsetTests := []struct {
+		name       string
+		reason     string
+		offset     uint16
+		byteOffset int32
+	}{
+		{"Offset zero", "An offset of 0 branches to PC itself ($+4)", 0x00, 0},
+		{"Small forward offset", "Offset 3 should branch 6 bytes past PC", 0x03, 6},
+		{"Small backward offset", "Offset 0xFF is -1 and should branch 2 bytes before PC", 0xFF, -2},
+		{"Maximum forward offset", "Offset 0x7F is +127 and should branch 254 bytes past PC", 0x7F, 254},
+		{"Maximum backward offset", "Offset 0x80 is -128 and should branch 256 bytes before PC", 0x80, -256},
+	}
+
+	for _, tt := range offsetTests {
+		t.Run(tt.name, func(t *testing.T) {
+			run(t, tt.reason, 0x0, flagZ, tt.offset, tt.byteOffset, true)
+		})
+	}
+}
