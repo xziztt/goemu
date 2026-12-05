@@ -6,16 +6,12 @@ import (
 )
 
 type Bus struct {
-	memory Memory
+	memory *Memory
 }
 
-var bus *Bus
-
 func NewBus(memory *Memory) *Bus {
-	if bus == nil {
-		bus = &Bus{
-			memory: *memory,
-		}
+	bus := &Bus{
+		memory: memory,
 	}
 	return bus
 }
