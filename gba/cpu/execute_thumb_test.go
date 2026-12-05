@@ -3250,3 +3250,251 @@ func TestPushPopRegisters(t *testing.T) {
 		})
 	}
 }
+
+func TestMultipleLoadStore(t *testing.T) {
+	const (
+		opSTMIA = uint16(0b0)
+		opLDMIA = uint16(0b1)
+
+		baseAddr    = uint32(0x02000100)
+		sentinel    = uint32(0xAABBCCDD)
+		initialCPSR = CPSR(0x0000003F) | CPSR(thumbTestNZCV)
+	)
+
+	regValue := func(i int) uint32 {
+		return 0xC0DE0000 + uint32(i)
+	}
+
+	tests := []struct {
+		name       string
+		reason     string
+		op         uint16
+		rb         int
+		rlist      uint16
+		memory     []uint32
+		wantRb     uint32
+		wantRegs   map[int]uint32
+		wantMemory []uint32
+	}{
+		{
+			name:       "STMIA single low register",
+			reason:     "STMIA R6!,{R0} should store R0 at Rb and add 4 to Rb",
+			op:         opSTMIA,
+			rb:         6,
+			rlist:      0x01,
+			wantRb:     baseAddr + 4,
+			wantMemory: []uint32{regValue(0)},
+		},
+		{
+			name:       "STMIA single high register",
+			reason:     "STMIA R6!,{R7} should store R7, which catches a reversed Rlist bit order",
+			op:         opSTMIA,
+			rb:         6,
+			rlist:      0x80,
+			wantRb:     baseAddr + 4,
+			wantMemory: []uint32{regValue(7)},
+		},
+		{
+			name:       "STMIA stores upward from Rb",
+			reason:     "STMIA R6!,{R0,R2} should store R0 at Rb and R2 at Rb+4",
+			op:         opSTMIA,
+			rb:         6,
+			rlist:      0x05,
+			wantRb:     baseAddr + 8,
+			wantMemory: []uint32{regValue(0), regValue(2)},
+		},
+		{
+			name:   "STMIA all registers except Rb",
+			reason: "STMIA R6!,{R0-R5,R7} should store seven words in register order",
+			op:     opSTMIA,
+			rb:     6,
+			rlist:  0xBF,
+			wantRb: baseAddr + 28,
+			wantMemory: []uint32{
+				regValue(0), regValue(1), regValue(2), regValue(3),
+				regValue(4), regValue(5), regValue(7),
+			},
+		},
+		{
+			name:       "STMIA uses a low Rb",
+			reason:     "STMIA R0!,{R1,R2} should read the base from R0, which catches a fixed base register",
+			op:         opSTMIA,
+			rb:         0,
+			rlist:      0x06,
+			wantRb:     baseAddr + 8,
+			wantMemory: []uint32{regValue(1), regValue(2)},
+		},
+		{
+			name:       "STMIA Rb first in list stores old base",
+			reason:     "When Rb is the lowest register in Rlist, STMIA stores the original Rb value",
+			op:         opSTMIA,
+			rb:         1,
+			rlist:      0x06,
+			wantRb:     baseAddr + 8,
+			wantMemory: []uint32{baseAddr, regValue(2)},
+		},
+		{
+			name:       "STMIA Rb not first in list stores new base",
+			reason:     "When Rb is in Rlist but not the lowest register, ARMv4 STMIA stores the updated Rb value",
+			op:         opSTMIA,
+			rb:         1,
+			rlist:      0x03,
+			wantRb:     baseAddr + 8,
+			wantMemory: []uint32{regValue(0), baseAddr + 8},
+		},
+		{
+			name:     "LDMIA single low register",
+			reason:   "LDMIA R6!,{R0} should load R0 from Rb and add 4 to Rb",
+			op:       opLDMIA,
+			rb:       6,
+			rlist:    0x01,
+			memory:   []uint32{0x11111111},
+			wantRb:   baseAddr + 4,
+			wantRegs: map[int]uint32{0: 0x11111111},
+		},
+		{
+			name:     "LDMIA single high register",
+			reason:   "LDMIA R6!,{R7} should load R7, which catches a reversed Rlist bit order",
+			op:       opLDMIA,
+			rb:       6,
+			rlist:    0x80,
+			memory:   []uint32{0x77777777},
+			wantRb:   baseAddr + 4,
+			wantRegs: map[int]uint32{7: 0x77777777},
+		},
+		{
+			name:     "LDMIA loads upward from Rb",
+			reason:   "LDMIA R6!,{R0,R2} should load R0 from Rb and R2 from Rb+4",
+			op:       opLDMIA,
+			rb:       6,
+			rlist:    0x05,
+			memory:   []uint32{0x11111111, 0x22222222},
+			wantRb:   baseAddr + 8,
+			wantRegs: map[int]uint32{0: 0x11111111, 2: 0x22222222},
+		},
+		{
+			name:   "LDMIA all registers except Rb",
+			reason: "LDMIA R6!,{R0-R5,R7} should load seven words in register order",
+			op:     opLDMIA,
+			rb:     6,
+			rlist:  0xBF,
+			memory: []uint32{
+				0xF0000000, 0xF0000001, 0xF0000002, 0xF0000003,
+				0xF0000004, 0xF0000005, 0xF0000007,
+			},
+			wantRb: baseAddr + 28,
+			wantRegs: map[int]uint32{
+				0: 0xF0000000, 1: 0xF0000001, 2: 0xF0000002, 3: 0xF0000003,
+				4: 0xF0000004, 5: 0xF0000005, 7: 0xF0000007,
+			},
+		},
+		{
+			name:     "LDMIA Rb in list skips write-back",
+			reason:   "When Rb is in Rlist, LDMIA keeps the loaded value in Rb instead of writing back the final address",
+			op:       opLDMIA,
+			rb:       1,
+			rlist:    0x03,
+			memory:   []uint32{0x11111111, 0x22222222},
+			wantRb:   0x22222222,
+			wantRegs: map[int]uint32{0: 0x11111111},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			memory := &Memory{
+				EWRam: make([]byte, 256*1024),
+				IWRam: make([]byte, 32*1024),
+			}
+
+			c := &CPU{
+				Memory:    memory,
+				Registers: &Registers{},
+				Bus:       NewBus(memory),
+			}
+
+			for i := range c.Registers.Common {
+				c.Registers.Common[i] = 0xA0000000 + uint32(i)
+			}
+			for i := 0; i < 8; i++ {
+				c.Registers.Common[i] = regValue(i)
+			}
+			c.Registers.Common[tt.rb] = baseAddr
+			c.Registers.CPSR = initialCPSR
+
+			for addr := baseAddr - 0x20; addr <= baseAddr+0x40; addr += 4 {
+				c.Bus.Write32(addr, sentinel)
+			}
+			for i, v := range tt.memory {
+				c.Bus.Write32(baseAddr+uint32(i)*4, v)
+			}
+
+			wantRegisters := c.Registers.Common
+			wantRegisters[tt.rb] = tt.wantRb
+			for r, v := range tt.wantRegs {
+				wantRegisters[r] = v
+			}
+
+			opcode := uint16(0xC000) |
+				(tt.op << 11) |
+				(uint16(tt.rb) << 8) |
+				tt.rlist
+
+			c.MultipleLoadStore(opcode)
+
+			for i, want := range wantRegisters {
+				if got := c.Registers.Common[i]; got != want {
+					t.Errorf(
+						"Reason: %s\nRegister R%d mismatch (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+						tt.reason, i, opcode, want, got,
+					)
+				}
+			}
+
+			if tt.op == opSTMIA {
+				for i, want := range tt.wantMemory {
+					addr := baseAddr + uint32(i)*4
+					if got := c.Bus.Read32(addr); got != want {
+						t.Errorf(
+							"Reason: %s\nMemory mismatch at %#08X (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+							tt.reason, addr, opcode, want, got,
+						)
+					}
+				}
+
+				before := baseAddr - 4
+				if got := c.Bus.Read32(before); got != sentinel {
+					t.Errorf(
+						"Reason: STMIA should not write below Rb\nMemory mismatch at %#08X (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+						before, opcode, sentinel, got,
+					)
+				}
+
+				after := baseAddr + uint32(len(tt.wantMemory))*4
+				if got := c.Bus.Read32(after); got != sentinel {
+					t.Errorf(
+						"Reason: STMIA should not write past the last register\nMemory mismatch at %#08X (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+						after, opcode, sentinel, got,
+					)
+				}
+			} else {
+				for i, want := range tt.memory {
+					addr := baseAddr + uint32(i)*4
+					if got := c.Bus.Read32(addr); got != want {
+						t.Errorf(
+							"Reason: LDMIA should not modify memory\nMemory mismatch at %#08X (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+							addr, opcode, want, got,
+						)
+					}
+				}
+			}
+
+			if c.Registers.CPSR != initialCPSR {
+				t.Errorf(
+					"Reason: %s\nCPSR mismatch (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+					tt.reason, opcode, initialCPSR, c.Registers.CPSR,
+				)
+			}
+		})
+	}
+}

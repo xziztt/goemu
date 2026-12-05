@@ -811,3 +811,50 @@ func (c *CPU) PushPopRegisters(opcode uint16) {
 		c.Registers.Common[SP] = currSP
 	}
 }
+
+// THUMB 15: multiple load/store
+
+func (c *CPU) MultipleLoadStore(opcode uint16) {
+	var (
+		rlist = (opcode & 0xFF)
+		rb    = (opcode >> 8) & 0x7
+		op    = (opcode >> 11) & 0x1
+	)
+	switch op {
+	// STMIA Rb!, {Rlist}, increment after
+	// for STMIA: special case for rb: if rb is first, push current value of rb, if not first, push final value of rb into memory
+	case 0x0:
+		first := true
+		currLoc := c.Registers.Common[rb]
+		finalLoc := currLoc + uint32(bits.OnesCount16(rlist))*4
+		for i := range 8 {
+			if (rlist>>i)&0x1 == 1 {
+				if !first && uint16(i) == rb {
+					c.Bus.Write32(currLoc, finalLoc)
+				} else {
+					c.Bus.Write32(currLoc, c.Registers.Common[i])
+				}
+				currLoc += 4
+				first = false
+			}
+		}
+		c.Registers.Common[rb] = finalLoc
+	// LDMIA
+	// for LDMIA: special case for rb, if rb is a part of rlist, then keep the value that was loaded in, else write the final loc value
+	case 0x1:
+		override := false
+		currLoc := c.Registers.Common[rb]
+		for i := range 8 {
+			if (rlist>>i)&0x1 == 1 {
+				if uint16(i) == rb {
+					override = true
+				}
+				c.Registers.Common[i] = c.Bus.Read32(currLoc)
+				currLoc += 4
+			}
+		}
+		if !override {
+			c.Registers.Common[rb] = currLoc
+		}
+	}
+}
