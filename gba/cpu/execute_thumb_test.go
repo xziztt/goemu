@@ -2496,3 +2496,201 @@ func TestLoadStoreHalfWord(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadStoreSPRelative(t *testing.T) {
+	const (
+		rd = 3
+		sp = 13
+
+		opSTR = uint16(0b0)
+		opLDR = uint16(0b1)
+
+		baseSP       = uint32(0x02000100)
+		sentinel     = uint32(0xAABBCCDD)
+		initialCPSR  = CPSR(0x0000003F) | CPSR(thumbTestNZCV)
+		initialValue = uint32(0x12345678)
+	)
+
+	tests := []struct {
+		name       string
+		reason     string
+		op         uint16
+		sp         uint32
+		offset     uint16
+		memory     uint32
+		wantValue  uint32
+		wantMemory uint32
+	}{
+		{
+			name:       "STR stores full 32-bit word",
+			reason:     "STR should store all four bytes from Rd at SP + nn",
+			op:         opSTR,
+			offset:     0,
+			wantMemory: initialValue,
+		},
+		{
+			name:       "STR scales immediate offset by four",
+			reason:     "STR SP-relative offsets should be multiplied by four",
+			op:         opSTR,
+			offset:     1,
+			wantMemory: initialValue,
+		},
+		{
+			name:       "STR maximum immediate offset",
+			reason:     "STR should support the maximum 8-bit immediate offset (1020 bytes)",
+			op:         opSTR,
+			offset:     255,
+			wantMemory: initialValue,
+		},
+		{
+			name:       "STR aligns misaligned SP",
+			reason:     "STR should clear address bits 1-0 and store the unrotated word",
+			op:         opSTR,
+			sp:         baseSP + 2,
+			offset:     0,
+			wantMemory: initialValue,
+		},
+		{
+			name:      "LDR loads full 32-bit word",
+			reason:    "LDR should load all four bytes at SP + nn into Rd",
+			op:        opLDR,
+			offset:    0,
+			memory:    0xDEADBEEF,
+			wantValue: 0xDEADBEEF,
+		},
+		{
+			name:      "LDR scales immediate offset by four",
+			reason:    "LDR SP-relative offsets should be multiplied by four",
+			op:        opLDR,
+			offset:    1,
+			memory:    0xDEADBEEF,
+			wantValue: 0xDEADBEEF,
+		},
+		{
+			name:      "LDR maximum immediate offset",
+			reason:    "LDR should support the maximum 8-bit immediate offset (1020 bytes)",
+			op:        opLDR,
+			offset:    255,
+			memory:    0xDEADBEEF,
+			wantValue: 0xDEADBEEF,
+		},
+		{
+			name:      "LDR rotates at address+1",
+			reason:    "LDR should read the aligned word and rotate it right by 8",
+			op:        opLDR,
+			sp:        baseSP + 1,
+			offset:    0,
+			memory:    0x12345678,
+			wantValue: 0x78123456,
+		},
+		{
+			name:      "LDR rotates at address+2",
+			reason:    "LDR should read the aligned word and rotate it right by 16",
+			op:        opLDR,
+			sp:        baseSP + 2,
+			offset:    0,
+			memory:    0x12345678,
+			wantValue: 0x56781234,
+		},
+		{
+			name:      "LDR rotates at address+3",
+			reason:    "LDR should read the aligned word and rotate it right by 24",
+			op:        opLDR,
+			sp:        baseSP + 3,
+			offset:    0,
+			memory:    0x12345678,
+			wantValue: 0x34567812,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			memory := &Memory{
+				EWRam: make([]byte, 256*1024),
+			}
+
+			c := &CPU{
+				Memory:    memory,
+				Registers: &Registers{},
+				Bus:       NewBus(memory),
+			}
+
+			spValue := tt.sp
+			if spValue == 0 {
+				spValue = baseSP
+			}
+
+			for i := range c.Registers.Common {
+				c.Registers.Common[i] = 0xA0000000 + uint32(i)
+			}
+
+			c.Registers.Common[rd] = initialValue
+			c.Registers.Common[sp] = spValue
+			c.Registers.CPSR = initialCPSR
+
+			effectiveAddr := spValue + uint32(tt.offset)<<2
+			alignedAddr := effectiveAddr &^ 3
+
+			c.Bus.Write32(alignedAddr, sentinel)
+
+			if tt.op == opLDR {
+				c.Bus.Write32(alignedAddr, tt.memory)
+			}
+
+			opcode := uint16(0x9000) |
+				(tt.op << 11) |
+				(rd << 8) |
+				tt.offset
+
+			memoryBefore := c.Bus.Read32(alignedAddr)
+
+			c.LoadStoreSPRelative(opcode)
+
+			for i, got := range c.Registers.Common {
+				want := 0xA0000000 + uint32(i)
+
+				if i == rd {
+					want = initialValue
+
+					if tt.op == opLDR {
+						want = tt.wantValue
+					}
+				}
+
+				if i == sp {
+					want = spValue
+				}
+
+				if got != want {
+					t.Errorf(
+						"Reason: %s\nRegister R%d mismatch (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+						tt.reason, i, opcode, want, got,
+					)
+				}
+			}
+
+			gotMemory := c.Bus.Read32(alignedAddr)
+
+			if tt.op == opSTR {
+				if gotMemory != tt.wantMemory {
+					t.Errorf(
+						"Reason: %s\nMemory mismatch at %#08X (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+						tt.reason, alignedAddr, opcode, tt.wantMemory, gotMemory,
+					)
+				}
+			} else if gotMemory != memoryBefore {
+				t.Errorf(
+					"Reason: %s\nMemory should remain unchanged at %#08X (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+					tt.reason, alignedAddr, opcode, memoryBefore, gotMemory,
+				)
+			}
+
+			if c.Registers.CPSR != initialCPSR {
+				t.Errorf(
+					"Reason: %s\nCPSR mismatch (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+					tt.reason, opcode, initialCPSR, c.Registers.CPSR,
+				)
+			}
+		})
+	}
+}

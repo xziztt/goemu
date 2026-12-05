@@ -697,3 +697,31 @@ func (c *CPU) LoadStoreHalfWord(opcode uint16) {
 		c.Registers.Common[rd] = bits.RotateLeft32(val, -int((loc&0x1)*8))
 	}
 }
+
+// THUMB 11.Load Store SP Relative
+func (c *CPU) LoadStoreSPRelative(opcode uint16) {
+	var (
+		nn = opcode & 0xFF
+		rd = (opcode >> 8) & 0x7
+		op = (opcode >> 11) & 0x1
+	)
+
+	switch op {
+	// STR word
+	case 0x0:
+		nn = (nn << 2)
+		loc := c.Registers.Common[SP] + uint32(nn)
+		c.Bus.Write32(loc, c.Registers.Common[rd])
+	// LDR word
+	case 0x1:
+		nn = (nn << 2)
+		loc := c.Registers.Common[SP] + uint32(nn)
+		// clear last 2 bits to word align
+		locAligned := loc &^ 3
+		// get aligned location, let's say it's addr 40, 41, 42, 43
+		// now, to read 41, it needs to be at 0-7 bits
+		// so rotate it by loc & 0x3 * 8 which gives you 01 * 8 which is 8 bits (41 is curr at 8-15)
+		val := uint32(c.Bus.Read32(locAligned))
+		c.Registers.Common[rd] = bits.RotateLeft32(val, -int((loc&0x3)*8))
+	}
+}
