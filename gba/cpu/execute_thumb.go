@@ -1,6 +1,8 @@
 package cpu
 
-import "math/bits"
+import (
+	"math/bits"
+)
 
 func (c *CPU) MoveShiftedRegister(opcode uint16) {
 	var (
@@ -762,5 +764,50 @@ func (c *CPU) AddOffsetToStackPointer(opcode uint16) {
 		c.Registers.Common[SP] = c.Registers.Common[SP] + offset
 	case 0x1:
 		c.Registers.Common[SP] = c.Registers.Common[SP] - offset
+	}
+}
+
+// THUMB 14: push/pop registers
+
+func (c *CPU) PushPopRegisters(opcode uint16) {
+	var (
+		rlist = opcode & 0xFF
+		pclr  = (opcode >> 8) & 0x1
+		op    = (opcode >> 11) & 0x1
+	)
+
+	switch op {
+	// PUSH Rlist LR
+	case 0x0:
+		currSP := c.Registers.Common[SP]
+		// start from 4 bytes below curr SP always, dp not overwrite curr top
+		// order of storing into stack is always LR first, then r7 to r0
+		if pclr == 1 {
+			currSP -= 4
+			c.Bus.Write32(currSP, c.Registers.Common[LR])
+		}
+		for i := 7; i >= 0; i-- {
+			curr := (rlist >> i) & 0x1
+			if curr == 1 {
+				currSP -= 4
+				c.Bus.Write32(currSP, c.Registers.Common[i])
+			}
+		}
+		c.Registers.Common[SP] = currSP
+	case 0x1:
+		currSP := c.Registers.Common[SP]
+		// start from SP, read the value at curr SP and load into registers in rlist starting from R0...R7 and PC if pclr is 1
+		for i := range 8 {
+			if (rlist>>i)&0x1 == 1 {
+				c.Registers.Common[i] = c.Bus.Read32(currSP)
+				currSP += 4
+			}
+		}
+
+		if pclr == 1 {
+			c.Registers.Common[PC] = c.Bus.Read32(currSP) &^ 1
+			currSP += 4
+		}
+		c.Registers.Common[SP] = currSP
 	}
 }

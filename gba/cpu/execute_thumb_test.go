@@ -2985,3 +2985,268 @@ func TestAddOffsetToSP(t *testing.T) {
 		})
 	}
 }
+
+func TestPushPopRegisters(t *testing.T) {
+	const (
+		sp = 13
+		lr = 14
+		pc = 15
+
+		opPUSH = uint16(0b0)
+		opPOP  = uint16(0b1)
+
+		baseSP      = uint32(0x03007F00)
+		sentinel    = uint32(0xAABBCCDD)
+		savedLR     = uint32(0x08000105)
+		initialCPSR = CPSR(0x0000003F) | CPSR(thumbTestNZCV)
+	)
+
+	regValue := func(i int) uint32 {
+		return 0xC0DE0000 + uint32(i)
+	}
+
+	tests := []struct {
+		name      string
+		reason    string
+		op        uint16
+		pclr      uint16
+		rlist     uint16
+		stack     []uint32
+		wantSP    uint32
+		wantRegs  map[int]uint32
+		wantStack []uint32
+	}{
+		{
+			name:      "PUSH single low register",
+			reason:    "PUSH {R0} should lower SP by 4 and store R0 at the new SP",
+			op:        opPUSH,
+			rlist:     0x01,
+			wantSP:    baseSP - 4,
+			wantStack: []uint32{regValue(0)},
+		},
+		{
+			name:      "PUSH single high register",
+			reason:    "PUSH {R7} should store R7, which catches a reversed Rlist bit order",
+			op:        opPUSH,
+			rlist:     0x80,
+			wantSP:    baseSP - 4,
+			wantStack: []uint32{regValue(7)},
+		},
+		{
+			name:      "PUSH stores lowest register at lowest address",
+			reason:    "PUSH {R0,R2} should store R0 at SP and R2 at SP+4",
+			op:        opPUSH,
+			rlist:     0x05,
+			wantSP:    baseSP - 8,
+			wantStack: []uint32{regValue(0), regValue(2)},
+		},
+		{
+			name:   "PUSH all low registers",
+			reason: "PUSH {R0-R7} should lower SP by 32 and store R0..R7 in increasing address order",
+			op:     opPUSH,
+			rlist:  0xFF,
+			wantSP: baseSP - 32,
+			wantStack: []uint32{
+				regValue(0), regValue(1), regValue(2), regValue(3),
+				regValue(4), regValue(5), regValue(6), regValue(7),
+			},
+		},
+		{
+			name:      "PUSH LR only",
+			reason:    "PUSH {LR} should lower SP by 4 and store LR",
+			op:        opPUSH,
+			pclr:      1,
+			rlist:     0x00,
+			wantSP:    baseSP - 4,
+			wantStack: []uint32{savedLR},
+		},
+		{
+			name:      "PUSH registers and LR",
+			reason:    "PUSH {R0,R2,LR} should store LR at the highest address, after R0 and R2",
+			op:        opPUSH,
+			pclr:      1,
+			rlist:     0x05,
+			wantSP:    baseSP - 12,
+			wantStack: []uint32{regValue(0), regValue(2), savedLR},
+		},
+		{
+			name:      "PUSH typical function prologue",
+			reason:    "PUSH {R4,R5,LR} should store R4 at SP, R5 at SP+4, LR at SP+8",
+			op:        opPUSH,
+			pclr:      1,
+			rlist:     0x30,
+			wantSP:    baseSP - 12,
+			wantStack: []uint32{regValue(4), regValue(5), savedLR},
+		},
+		{
+			name:     "POP single low register",
+			reason:   "POP {R0} should load R0 from SP and raise SP by 4",
+			op:       opPOP,
+			rlist:    0x01,
+			stack:    []uint32{0x11111111},
+			wantSP:   baseSP + 4,
+			wantRegs: map[int]uint32{0: 0x11111111},
+		},
+		{
+			name:     "POP single high register",
+			reason:   "POP {R7} should load R7, which catches a reversed Rlist bit order",
+			op:       opPOP,
+			rlist:    0x80,
+			stack:    []uint32{0x77777777},
+			wantSP:   baseSP + 4,
+			wantRegs: map[int]uint32{7: 0x77777777},
+		},
+		{
+			name:     "POP loads lowest register from lowest address",
+			reason:   "POP {R0,R2} should load R0 from SP and R2 from SP+4",
+			op:       opPOP,
+			rlist:    0x05,
+			stack:    []uint32{0x11111111, 0x22222222},
+			wantSP:   baseSP + 8,
+			wantRegs: map[int]uint32{0: 0x11111111, 2: 0x22222222},
+		},
+		{
+			name:   "POP all low registers",
+			reason: "POP {R0-R7} should load R0..R7 in increasing address order and raise SP by 32",
+			op:     opPOP,
+			rlist:  0xFF,
+			stack: []uint32{
+				0xF0000000, 0xF0000001, 0xF0000002, 0xF0000003,
+				0xF0000004, 0xF0000005, 0xF0000006, 0xF0000007,
+			},
+			wantSP: baseSP + 32,
+			wantRegs: map[int]uint32{
+				0: 0xF0000000, 1: 0xF0000001, 2: 0xF0000002, 3: 0xF0000003,
+				4: 0xF0000004, 5: 0xF0000005, 6: 0xF0000006, 7: 0xF0000007,
+			},
+		},
+		{
+			name:     "POP typical function epilogue",
+			reason:   "POP {R4,R5,PC} should load R4, R5, then PC with bit 0 cleared",
+			op:       opPOP,
+			pclr:     1,
+			rlist:    0x30,
+			stack:    []uint32{0x44444444, 0x55555555, savedLR},
+			wantSP:   baseSP + 12,
+			wantRegs: map[int]uint32{4: 0x44444444, 5: 0x55555555, pc: savedLR &^ 1},
+		},
+		{
+			name:     "POP PC clears bit 0",
+			reason:   "POP {PC} should clear bit 0 of the loaded address and stay in THUMB state",
+			op:       opPOP,
+			pclr:     1,
+			rlist:    0x00,
+			stack:    []uint32{savedLR},
+			wantSP:   baseSP + 4,
+			wantRegs: map[int]uint32{pc: savedLR &^ 1},
+		},
+		{
+			name:     "POP PC with even address",
+			reason:   "POP {PC} should load an even address unchanged",
+			op:       opPOP,
+			pclr:     1,
+			rlist:    0x00,
+			stack:    []uint32{0x08000200},
+			wantSP:   baseSP + 4,
+			wantRegs: map[int]uint32{pc: 0x08000200},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			memory := &Memory{
+				EWRam: make([]byte, 256*1024),
+				IWRam: make([]byte, 32*1024),
+			}
+
+			c := &CPU{
+				Memory:    memory,
+				Registers: &Registers{},
+				Bus:       NewBus(memory),
+			}
+
+			for i := range c.Registers.Common {
+				c.Registers.Common[i] = 0xA0000000 + uint32(i)
+			}
+			for i := 0; i < 8; i++ {
+				c.Registers.Common[i] = regValue(i)
+			}
+			c.Registers.Common[lr] = savedLR
+			c.Registers.Common[sp] = baseSP
+			c.Registers.CPSR = initialCPSR
+
+			for addr := baseSP - 0x40; addr <= baseSP+0x40; addr += 4 {
+				c.Bus.Write32(addr, sentinel)
+			}
+			for i, v := range tt.stack {
+				c.Bus.Write32(baseSP+uint32(i)*4, v)
+			}
+
+			wantRegisters := c.Registers.Common
+			for r, v := range tt.wantRegs {
+				wantRegisters[r] = v
+			}
+			wantRegisters[sp] = tt.wantSP
+
+			opcode := uint16(0xB400) |
+				(tt.op << 11) |
+				(tt.pclr << 8) |
+				tt.rlist
+
+			c.PushPopRegisters(opcode)
+
+			for i, want := range wantRegisters {
+				if got := c.Registers.Common[i]; got != want {
+					t.Errorf(
+						"Reason: %s\nRegister R%d mismatch (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+						tt.reason, i, opcode, want, got,
+					)
+				}
+			}
+
+			if tt.op == opPUSH {
+				for i, want := range tt.wantStack {
+					addr := tt.wantSP + uint32(i)*4
+					if got := c.Bus.Read32(addr); got != want {
+						t.Errorf(
+							"Reason: %s\nStack mismatch at %#08X (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+							tt.reason, addr, opcode, want, got,
+						)
+					}
+				}
+
+				if got := c.Bus.Read32(baseSP); got != sentinel {
+					t.Errorf(
+						"Reason: PUSH should not overwrite the word at the old SP\nMemory mismatch at %#08X (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+						baseSP, opcode, sentinel, got,
+					)
+				}
+
+				below := tt.wantSP - 4
+				if got := c.Bus.Read32(below); got != sentinel {
+					t.Errorf(
+						"Reason: PUSH should not write below the new SP\nMemory mismatch at %#08X (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+						below, opcode, sentinel, got,
+					)
+				}
+			} else {
+				for i, want := range tt.stack {
+					addr := baseSP + uint32(i)*4
+					if got := c.Bus.Read32(addr); got != want {
+						t.Errorf(
+							"Reason: POP should not modify memory\nMemory mismatch at %#08X (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+							addr, opcode, want, got,
+						)
+					}
+				}
+			}
+
+			if c.Registers.CPSR != initialCPSR {
+				t.Errorf(
+					"Reason: %s\nCPSR mismatch (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+					tt.reason, opcode, initialCPSR, c.Registers.CPSR,
+				)
+			}
+		})
+	}
+}
