@@ -735,13 +735,32 @@ func (c *CPU) GetRelativeAddress(opcode uint16) {
 	)
 
 	switch op {
+	// ADD  Rd,PC,#nn    ;Rd = (($+4) AND NOT 2) + nn
 	case 0x0:
 		nn = (nn << 2)
 		val := (c.Registers.Common[PC] &^ 2) + uint32(nn)
 		c.Registers.Common[rd] = val
+	// ADD  Rd,SP,#nn    ;Rd = SP + nn
 	case 0x1:
 		nn = (nn << 2)
 		val := c.Registers.Common[SP] + uint32(nn)
 		c.Registers.Common[rd] = val
+	}
+}
+
+// THUMB 13: add offset to stack pointer
+func (c *CPU) AddOffsetToStackPointer(opcode uint16) {
+	var (
+		nn = opcode & 0x7F
+		op = (opcode >> 7) & 0x1
+	)
+	offset := uint32(nn) << 2
+
+	switch op {
+	case 0x0:
+		// scale nn
+		c.Registers.Common[SP] = c.Registers.Common[SP] + offset
+	case 0x1:
+		c.Registers.Common[SP] = c.Registers.Common[SP] - offset
 	}
 }

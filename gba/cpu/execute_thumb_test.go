@@ -2846,3 +2846,142 @@ func TestGetRelativeAddress(t *testing.T) {
 		})
 	}
 }
+
+func TestAddOffsetToSP(t *testing.T) {
+	const (
+		sp = 13
+
+		signAdd = uint16(0b0)
+		signSub = uint16(0b1)
+
+		defaultSP   = uint32(0x03007F00)
+		initialCPSR = CPSR(0x0000003F) | CPSR(thumbTestNZCV)
+	)
+
+	tests := []struct {
+		name   string
+		reason string
+		sign   uint16
+		sp     uint32
+		field  uint16
+		wantSP uint32
+	}{
+		{
+			name:   "ADD SP zero offset",
+			reason: "SP should be unchanged when nn is zero",
+			sign:   signAdd,
+			field:  0,
+			wantSP: 0x03007F00,
+		},
+		{
+			name:   "ADD SP scales immediate offset by four",
+			reason: "The 7-bit field should be multiplied by four",
+			sign:   signAdd,
+			field:  1,
+			wantSP: 0x03007F04,
+		},
+		{
+			name:   "ADD SP maximum immediate offset",
+			reason: "The maximum offset is 127 * 4 = 508",
+			sign:   signAdd,
+			field:  127,
+			wantSP: 0x030080FC,
+		},
+		{
+			name:   "SUB SP scales immediate offset by four",
+			reason: "Bit 7 set should subtract the scaled offset from SP",
+			sign:   signSub,
+			field:  1,
+			wantSP: 0x03007EFC,
+		},
+		{
+			name:   "SUB SP maximum immediate offset",
+			reason: "Bit 7 set should subtract the maximum offset of 508 from SP",
+			sign:   signSub,
+			field:  127,
+			wantSP: 0x03007D04,
+		},
+		{
+			name:   "SUB SP zero offset",
+			reason: "SP should be unchanged when nn is zero, even with bit 7 set",
+			sign:   signSub,
+			field:  0,
+			wantSP: 0x03007F00,
+		},
+		{
+			name:   "ADD SP does not align SP",
+			reason: "The offset is added to SP as-is, without clearing any bits",
+			sign:   signAdd,
+			sp:     0x03007F02,
+			field:  1,
+			wantSP: 0x03007F06,
+		},
+		{
+			name:   "SUB SP wraps below zero without changing flags",
+			reason: "SP should wrap around modulo 2^32 and CPSR should not change",
+			sign:   signSub,
+			sp:     0x00000004,
+			field:  2,
+			wantSP: 0xFFFFFFFC,
+		},
+		{
+			name:   "ADD SP wraps above 2^32 without changing flags",
+			reason: "SP should wrap around modulo 2^32 and CPSR should not change",
+			sign:   signAdd,
+			sp:     0xFFFFFFFC,
+			field:  2,
+			wantSP: 0x00000004,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			memory := &Memory{
+				EWRam: make([]byte, 256*1024),
+			}
+
+			c := &CPU{
+				Memory:    memory,
+				Registers: &Registers{},
+				Bus:       NewBus(memory),
+			}
+
+			spValue := tt.sp
+			if spValue == 0 {
+				spValue = defaultSP
+			}
+
+			for i := range c.Registers.Common {
+				c.Registers.Common[i] = 0xA0000000 + uint32(i)
+			}
+
+			c.Registers.Common[sp] = spValue
+			c.Registers.CPSR = initialCPSR
+
+			wantRegisters := c.Registers.Common
+			wantRegisters[sp] = tt.wantSP
+
+			opcode := uint16(0xB000) |
+				(tt.sign << 7) |
+				tt.field
+
+			c.AddOffsetToStackPointer(opcode)
+
+			for i, want := range wantRegisters {
+				if got := c.Registers.Common[i]; got != want {
+					t.Errorf(
+						"Reason: %s\nRegister R%d mismatch (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+						tt.reason, i, opcode, want, got,
+					)
+				}
+			}
+
+			if c.Registers.CPSR != initialCPSR {
+				t.Errorf(
+					"Reason: %s\nCPSR mismatch (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+					tt.reason, opcode, initialCPSR, c.Registers.CPSR,
+				)
+			}
+		})
+	}
+}
