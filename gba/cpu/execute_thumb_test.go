@@ -2061,3 +2061,256 @@ func TestLoadStoreRegisterOffset(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadStoreWithImmOffset(t *testing.T) {
+	const (
+		rd = 0
+		rb = 1
+
+		opSTR  = uint16(0b00)
+		opLDR  = uint16(0b01)
+		opSTRB = uint16(0b10)
+		opLDRB = uint16(0b11)
+
+		baseAddr     = uint32(0x02000040)
+		sentinel     = uint32(0xAABBCCDD)
+		initialCPSR  = CPSR(0x0000003F) | CPSR(thumbTestNZCV)
+		initialValue = uint32(0x12345678)
+	)
+
+	tests := []struct {
+		name       string
+		reason     string
+		op         uint16
+		base       uint32
+		offset     uint16
+		memory     uint32
+		wantValue  uint32
+		wantMemory uint32
+	}{
+		{
+			name:       "STR stores full 32-bit word",
+			reason:     "STR should store all four bytes from Rd into memory",
+			op:         opSTR,
+			offset:     0,
+			wantMemory: initialValue,
+		},
+		{
+			name:       "STR scales immediate offset by four",
+			reason:     "STR immediate offsets should be multiplied by four",
+			op:         opSTR,
+			offset:     3,
+			wantMemory: initialValue,
+		},
+		{
+			name:       "STR maximum immediate offset",
+			reason:     "STR should support the maximum 5-bit immediate offset",
+			op:         opSTR,
+			offset:     31,
+			wantMemory: initialValue,
+		},
+		{
+			name:       "STR aligns misaligned address",
+			reason:     "STR should clear address bits 1-0 and store the unrotated word",
+			op:         opSTR,
+			base:       baseAddr + 2,
+			offset:     0,
+			wantMemory: initialValue,
+		},
+		{
+			name:       "STRB stores only the least significant byte",
+			reason:     "STRB should store only the lowest 8 bits of Rd",
+			op:         opSTRB,
+			offset:     0,
+			wantMemory: (sentinel & 0xFFFFFF00) | (initialValue & 0xFF),
+		},
+		{
+			name:       "STRB does not scale immediate offset",
+			reason:     "STRB immediate offsets should be used as byte offsets",
+			op:         opSTRB,
+			offset:     3,
+			wantMemory: (sentinel & 0x00FFFFFF) | ((initialValue & 0xFF) << 24),
+		},
+		{
+			name:       "STRB maximum immediate offset",
+			reason:     "STRB should support the maximum 5-bit immediate offset",
+			op:         opSTRB,
+			offset:     31,
+			wantMemory: (sentinel & 0x00FFFFFF) | ((initialValue & 0xFF) << 24),
+		},
+		{
+			name:      "LDR loads full 32-bit word",
+			reason:    "LDR should load all four bytes from memory into Rd",
+			op:        opLDR,
+			offset:    0,
+			memory:    0xDEADBEEF,
+			wantValue: 0xDEADBEEF,
+		},
+		{
+			name:      "LDR scales immediate offset by four",
+			reason:    "LDR immediate offsets should be multiplied by four",
+			op:        opLDR,
+			offset:    3,
+			memory:    0xDEADBEEF,
+			wantValue: 0xDEADBEEF,
+		},
+		{
+			name:      "LDR maximum immediate offset",
+			reason:    "LDR should support the maximum 5-bit immediate offset",
+			op:        opLDR,
+			offset:    31,
+			memory:    0xDEADBEEF,
+			wantValue: 0xDEADBEEF,
+		},
+		{
+			name:      "LDR rotates at address+1",
+			reason:    "LDR should read the aligned word and rotate it right by 8",
+			op:        opLDR,
+			base:      baseAddr + 1,
+			offset:    0,
+			memory:    0x12345678,
+			wantValue: 0x78123456,
+		},
+		{
+			name:      "LDR rotates at address+2",
+			reason:    "LDR should read the aligned word and rotate it right by 16",
+			op:        opLDR,
+			base:      baseAddr + 2,
+			offset:    0,
+			memory:    0x12345678,
+			wantValue: 0x56781234,
+		},
+		{
+			name:      "LDR rotates at address+3",
+			reason:    "LDR should read the aligned word and rotate it right by 24",
+			op:        opLDR,
+			base:      baseAddr + 3,
+			offset:    0,
+			memory:    0x12345678,
+			wantValue: 0x34567812,
+		},
+		{
+			name:      "LDRB zero extends loaded byte",
+			reason:    "LDRB should zero extend the loaded byte to 32 bits",
+			op:        opLDRB,
+			offset:    0,
+			memory:    0xAB,
+			wantValue: 0xAB,
+		},
+		{
+			name:      "LDRB does not scale immediate offset",
+			reason:    "LDRB immediate offsets should be used as byte offsets",
+			op:        opLDRB,
+			offset:    3,
+			memory:    0xAB,
+			wantValue: 0xAB,
+		},
+		{
+			name:      "LDRB maximum immediate offset",
+			reason:    "LDRB should support the maximum 5-bit immediate offset",
+			op:        opLDRB,
+			offset:    31,
+			memory:    0xAB,
+			wantValue: 0xAB,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			memory := &Memory{
+				EWRam: make([]byte, 256*1024),
+			}
+
+			c := &CPU{
+				Memory:    memory,
+				Registers: &Registers{},
+				Bus:       NewBus(memory),
+			}
+
+			base := tt.base
+			if base == 0 {
+				base = baseAddr
+			}
+
+			for i := range c.Registers.Common {
+				c.Registers.Common[i] = 0xA0000000 + uint32(i)
+			}
+
+			c.Registers.Common[rd] = initialValue
+			c.Registers.Common[rb] = base
+			c.Registers.CPSR = initialCPSR
+
+			effectiveOffset := uint32(tt.offset)
+			if tt.op == opSTR || tt.op == opLDR {
+				effectiveOffset <<= 2
+			}
+
+			effectiveAddr := base + effectiveOffset
+			alignedAddr := effectiveAddr &^ 3
+
+			c.Bus.Write32(alignedAddr, sentinel)
+
+			if tt.op == opLDR {
+				c.Bus.Write32(alignedAddr, tt.memory)
+			} else if tt.op == opLDRB {
+				c.Bus.Write8(effectiveAddr, uint8(tt.memory))
+			}
+
+			opcode := uint16(0x6000) |
+				(tt.op << 11) |
+				(tt.offset << 6) |
+				(rb << 3) |
+				rd
+
+			memoryBefore := c.Bus.Read32(alignedAddr)
+
+			c.LoadStoreWithImmOffset(opcode)
+
+			for i, got := range c.Registers.Common {
+				want := 0xA0000000 + uint32(i)
+
+				if i == rd {
+					want = initialValue
+
+					if tt.op == opLDR || tt.op == opLDRB {
+						want = tt.wantValue
+					}
+				}
+
+				if i == rb {
+					want = base
+				}
+
+				if got != want {
+					t.Errorf(
+						"Reason: %s\nRegister R%d mismatch (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+						tt.reason, i, opcode, want, got,
+					)
+				}
+			}
+
+			gotMemory := c.Bus.Read32(alignedAddr)
+
+			if tt.op == opSTR || tt.op == opSTRB {
+				if gotMemory != tt.wantMemory {
+					t.Errorf(
+						"Reason: %s\nMemory mismatch at %#08X (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+						tt.reason, alignedAddr, opcode, tt.wantMemory, gotMemory,
+					)
+				}
+			} else if gotMemory != memoryBefore {
+				t.Errorf(
+					"Reason: %s\nMemory should remain unchanged at %#08X (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+					tt.reason, alignedAddr, opcode, memoryBefore, gotMemory,
+				)
+			}
+
+			if c.Registers.CPSR != initialCPSR {
+				t.Errorf(
+					"Reason: %s\nCPSR mismatch (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+					tt.reason, opcode, initialCPSR, c.Registers.CPSR,
+				)
+			}
+		})
+	}
+}

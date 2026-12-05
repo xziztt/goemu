@@ -632,3 +632,40 @@ func (c *CPU) LoadStoreWithRegisterOffset(opcode uint32) {
 		c.Registers.Common[rd] = uint32(c.Bus.Read8(loc))
 	}
 }
+
+// THUMB 9. load/store with imm offset
+
+func (c *CPU) LoadStoreWithImmOffset(opcode uint16) {
+	var (
+		rd = (opcode & 0x7)
+		rb = (opcode >> 3) & 0x7
+		nn = uint32(opcode>>6) & 0x1F
+		op = (opcode >> 11) & 0x3
+	)
+
+	switch op {
+	// STR
+	case 0x0:
+		// nn denotes the number of words, effective offset will be nn * 4
+		nn = (nn << 2)
+		loc := c.Registers.Common[rb] + uint32(nn)
+		c.Bus.Write32(loc, uint32(c.Registers.Common[rd]))
+	// LDR
+	case 0x1:
+		// nn denotes the number of words, effective offset will be nn * 4
+		nn = (nn << 2)
+		// for LDR, rotate right by 8 * (value[loc] & 3) after reading word aligned 32 bit
+		loc := c.Registers.Common[rb] + uint32(nn)
+		locAligned := loc &^ 3 // clear last 2 bits to word align
+		val := c.Bus.Read32(locAligned)
+		c.Registers.Common[rd] = bits.RotateLeft32(val, -int((loc&3)*8))
+	// STRB
+	case 0x2:
+		loc := c.Registers.Common[rb] + uint32(nn)
+		c.Bus.Write8(loc, uint8(c.Registers.Common[rd]))
+	// LDRB
+	case 0x3:
+		loc := c.Registers.Common[rb] + uint32(nn)
+		c.Registers.Common[rd] = uint32(c.Bus.Read8(loc))
+	}
+}
