@@ -2314,3 +2314,185 @@ func TestLoadStoreWithImmOffset(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadStoreHalfWord(t *testing.T) {
+	const (
+		rd = 0
+		rb = 1
+
+		opSTRH = uint16(0b0)
+		opLDRH = uint16(0b1)
+
+		baseAddr     = uint32(0x02000040)
+		sentinel     = uint32(0xAABBCCDD)
+		initialCPSR  = CPSR(0x0000003F) | CPSR(thumbTestNZCV)
+		initialValue = uint32(0x12345678)
+	)
+
+	tests := []struct {
+		name       string
+		reason     string
+		op         uint16
+		base       uint32
+		offset     uint16
+		memory     uint16
+		wantValue  uint32
+		wantMemory uint32
+	}{
+		{
+			name:       "STRH stores low halfword",
+			reason:     "STRH should store only the lowest 16 bits of Rd",
+			op:         opSTRH,
+			offset:     0,
+			wantMemory: (sentinel & 0xFFFF0000) | (initialValue & 0xFFFF),
+		},
+		{
+			name:       "STRH scales immediate offset by two",
+			reason:     "STRH immediate offsets should be multiplied by two",
+			op:         opSTRH,
+			offset:     1,
+			wantMemory: (sentinel & 0x0000FFFF) | ((initialValue & 0xFFFF) << 16),
+		},
+		{
+			name:       "STRH maximum immediate offset",
+			reason:     "STRH should support the maximum 5-bit immediate offset (62 bytes)",
+			op:         opSTRH,
+			offset:     31,
+			wantMemory: (sentinel & 0x0000FFFF) | ((initialValue & 0xFFFF) << 16),
+		},
+		{
+			name:       "STRH aligns odd address",
+			reason:     "STRH should clear address bit 0 before writing the halfword",
+			op:         opSTRH,
+			base:       baseAddr + 1,
+			offset:     0,
+			wantMemory: (sentinel & 0xFFFF0000) | (initialValue & 0xFFFF),
+		},
+		{
+			name:      "LDRH zero extends loaded halfword",
+			reason:    "LDRH should clear the upper 16 bits even when halfword bit 15 is set",
+			op:        opLDRH,
+			offset:    0,
+			memory:    0xABCD,
+			wantValue: 0x0000ABCD,
+		},
+		{
+			name:      "LDRH scales immediate offset by two",
+			reason:    "LDRH immediate offsets should be multiplied by two",
+			op:        opLDRH,
+			offset:    1,
+			memory:    0xABCD,
+			wantValue: 0x0000ABCD,
+		},
+		{
+			name:      "LDRH maximum immediate offset",
+			reason:    "LDRH should support the maximum 5-bit immediate offset (62 bytes)",
+			op:        opLDRH,
+			offset:    31,
+			memory:    0xABCD,
+			wantValue: 0x0000ABCD,
+		},
+		{
+			name:      "LDRH rotates at odd address",
+			reason:    "LDRH should read the aligned halfword and rotate it right by 8 across 32 bits",
+			op:        opLDRH,
+			base:      baseAddr + 1,
+			offset:    0,
+			memory:    0xABCD,
+			wantValue: 0xCD0000AB,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			memory := &Memory{
+				EWRam: make([]byte, 256*1024),
+			}
+
+			c := &CPU{
+				Memory:    memory,
+				Registers: &Registers{},
+				Bus:       NewBus(memory),
+			}
+
+			base := tt.base
+			if base == 0 {
+				base = baseAddr
+			}
+
+			for i := range c.Registers.Common {
+				c.Registers.Common[i] = 0xA0000000 + uint32(i)
+			}
+
+			c.Registers.Common[rd] = initialValue
+			c.Registers.Common[rb] = base
+			c.Registers.CPSR = initialCPSR
+
+			effectiveAddr := base + uint32(tt.offset)<<1
+			halfwordAddr := effectiveAddr &^ 1
+			alignedAddr := effectiveAddr &^ 3
+
+			c.Bus.Write32(alignedAddr, sentinel)
+
+			if tt.op == opLDRH {
+				c.Bus.Write16(halfwordAddr, tt.memory)
+			}
+
+			opcode := uint16(0x8000) |
+				(tt.op << 11) |
+				(tt.offset << 6) |
+				(rb << 3) |
+				rd
+
+			memoryBefore := c.Bus.Read32(alignedAddr)
+
+			c.LoadStoreHalfWord(opcode)
+
+			for i, got := range c.Registers.Common {
+				want := 0xA0000000 + uint32(i)
+
+				if i == rd {
+					want = initialValue
+
+					if tt.op == opLDRH {
+						want = tt.wantValue
+					}
+				}
+
+				if i == rb {
+					want = base
+				}
+
+				if got != want {
+					t.Errorf(
+						"Reason: %s\nRegister R%d mismatch (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+						tt.reason, i, opcode, want, got,
+					)
+				}
+			}
+
+			gotMemory := c.Bus.Read32(alignedAddr)
+
+			if tt.op == opSTRH {
+				if gotMemory != tt.wantMemory {
+					t.Errorf(
+						"Reason: %s\nMemory mismatch at %#08X (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+						tt.reason, alignedAddr, opcode, tt.wantMemory, gotMemory,
+					)
+				}
+			} else if gotMemory != memoryBefore {
+				t.Errorf(
+					"Reason: %s\nMemory should remain unchanged at %#08X (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+					tt.reason, alignedAddr, opcode, memoryBefore, gotMemory,
+				)
+			}
+
+			if c.Registers.CPSR != initialCPSR {
+				t.Errorf(
+					"Reason: %s\nCPSR mismatch (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+					tt.reason, opcode, initialCPSR, c.Registers.CPSR,
+				)
+			}
+		})
+	}
+}

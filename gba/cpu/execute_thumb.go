@@ -669,3 +669,31 @@ func (c *CPU) LoadStoreWithImmOffset(opcode uint16) {
 		c.Registers.Common[rd] = uint32(c.Bus.Read8(loc))
 	}
 }
+
+// THUMB 10. load/store halfword
+
+func (c *CPU) LoadStoreHalfWord(opcode uint16) {
+	var (
+		rd = opcode & 0x7
+		rb = (opcode >> 3) & 0x7
+		nn = (opcode >> 6) & 0x1F
+		op = (opcode >> 11) & 0x1
+	)
+	switch op {
+	// STRH
+	case 0x0:
+		nn = (nn << 1)
+		loc := c.Registers.Common[rb] + uint32(nn)
+		c.Bus.Write16(loc, uint16(c.Registers.Common[rd]))
+	// LDRH
+	case 0x1:
+		nn = (nn << 1)
+		loc := c.Registers.Common[rb] + uint32(nn)
+		// half word align the loc
+		locAligned := loc &^ 1
+		// in case of an LDR (both HW and W), what GBA does is get the 16 bits, if last bit is 1, currently at odd location
+		// if odd loc, byte align it and rotate the value so that the bits 0-7 is the actual loc we need to read, if last bit 0, no rotation
+		val := uint32(c.Bus.Read16(locAligned))
+		c.Registers.Common[rd] = bits.RotateLeft32(val, -int((loc&0x1)*8))
+	}
+}
