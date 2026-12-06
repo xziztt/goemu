@@ -932,7 +932,32 @@ func (c *CPU) ConditionalBranch(opcode uint16) {
 	}
 }
 
+// THUMB.18 Unconditional Branch
 func (c *CPU) UnconditionalBranch(opcode uint16) {
 	nn := opcode & 0x7FF
 	c.Registers.Common[PC] = c.Registers.Common[PC] + 2*uint32(int32(uint32(nn)<<21)>>21)
+}
+
+// THUMB.19 long branch with link
+
+func (c *CPU) LongBranchWithLinkUpper(opcode uint32) {
+	nn := uint32(opcode & 0x7FF)
+	// move sign bit into 31st bit, and use int32 >> 21 to extend it
+	offset := int32(nn<<21) >> 21
+	// << 11 puts it in position, << 1 multiplies it by 2
+	c.Registers.Common[LR] = c.Registers.Common[PC] + uint32(offset)<<12
+}
+
+func (c *CPU) LongBranchWithLinkLower(opcode uint32) {
+	nn := uint32(opcode & 0x7FF)
+	// no need to sign extend since sign is at the upper half
+	// lower does 2 operations:
+	// Second Instruction - PC = LR + (nn SHL 1), and LR = PC+2 OR 1 (and BLX: T=0)
+	// target is the addr to jump to
+	target := c.Registers.Common[LR] + uint32(nn)<<1
+	// Set LR with the return addr which is (PC - 2) | 1
+	// PC is currently at (addr of curr instruction + 4) because of the fetch pipeline
+	// The next instruction to execute will be curr instruction addr + 2, which is PC - 2
+	c.Registers.Common[LR] = (c.Registers.Common[PC] - 2) | 1
+	c.Registers.Common[PC] = target
 }

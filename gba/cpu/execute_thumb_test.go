@@ -3755,3 +3755,262 @@ func TestUnconditionalBranch(t *testing.T) {
 		})
 	}
 }
+
+func newBLTestCPU() *CPU {
+	memory := &Memory{
+		EWRam: make([]byte, 256*1024),
+		IWRam: make([]byte, 32*1024),
+	}
+
+	c := &CPU{
+		Memory:    memory,
+		Registers: &Registers{},
+		Bus:       NewBus(memory),
+	}
+
+	for i := range c.Registers.Common {
+		c.Registers.Common[i] = 0xA0000000 + uint32(i)
+	}
+
+	return c
+}
+
+func TestLongBranchWithLinkUpper(t *testing.T) {
+	const (
+		lr = 14
+		pc = 15
+
+		pcLead      = uint32(4)
+		instrAddr   = uint32(0x08000100)
+		initialCPSR = CPSR(0x0000003F) | CPSR(thumbTestNZCV)
+	)
+
+	tests := []struct {
+		name   string
+		reason string
+		nn     uint32
+		wantLR uint32
+	}{
+		{
+			name:   "Zero offset",
+			reason: "LR should be PC ($+4) when the upper offset is zero",
+			nn:     0x000,
+			wantLR: 0x08000104,
+		},
+		{
+			name:   "Positive offset shifted by 12",
+			reason: "LR should be PC + (0x12 << 12)",
+			nn:     0x012,
+			wantLR: 0x08012104,
+		},
+		{
+			name:   "Maximum positive offset",
+			reason: "0x3FF is +1023, so LR should be PC + 0x3FF000",
+			nn:     0x3FF,
+			wantLR: 0x083FF104,
+		},
+		{
+			name:   "Minus one is sign extended",
+			reason: "0x7FF is -1 in 11 bits, so LR should be PC - 0x1000",
+			nn:     0x7FF,
+			wantLR: 0x07FFF104,
+		},
+		{
+			name:   "Maximum negative offset",
+			reason: "0x400 is -1024 in 11 bits, so LR should be PC - 0x400000",
+			nn:     0x400,
+			wantLR: 0x07C00104,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := newBLTestCPU()
+			c.Registers.Common[pc] = instrAddr + pcLead
+			c.Registers.CPSR = initialCPSR
+
+			wantRegisters := c.Registers.Common
+			wantRegisters[lr] = tt.wantLR
+
+			opcode := uint32(0xF000) | tt.nn
+
+			c.LongBranchWithLinkUpper(opcode)
+
+			for i, want := range wantRegisters {
+				if got := c.Registers.Common[i]; got != want {
+					t.Errorf(
+						"Reason: %s\nRegister R%d mismatch (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+						tt.reason, i, opcode, want, got,
+					)
+				}
+			}
+
+			if c.Registers.CPSR != initialCPSR {
+				t.Errorf(
+					"Reason: %s\nCPSR mismatch (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+					tt.reason, opcode, initialCPSR, c.Registers.CPSR,
+				)
+			}
+		})
+	}
+}
+
+func TestLongBranchWithLinkLower(t *testing.T) {
+	const (
+		lr = 14
+		pc = 15
+
+		pcLead      = uint32(4)
+		instrAddr   = uint32(0x08000102)
+		wantReturn  = uint32(0x08000105)
+		initialCPSR = CPSR(0x0000003F) | CPSR(thumbTestNZCV)
+	)
+
+	tests := []struct {
+		name     string
+		reason   string
+		lrBefore uint32
+		nn       uint32
+		wantPC   uint32
+	}{
+		{
+			name:     "Adds lower offset shifted by 1 to LR",
+			reason:   "PC should be LR + (0x11E << 1)",
+			lrBefore: 0x08012104,
+			nn:       0x11E,
+			wantPC:   0x08012340,
+		},
+		{
+			name:     "Zero lower offset",
+			reason:   "PC should be LR when the lower offset is zero",
+			lrBefore: 0x08012104,
+			nn:       0x000,
+			wantPC:   0x08012104,
+		},
+		{
+			name:     "Lower offset with bit 10 set is not sign extended",
+			reason:   "0x400 is +1024 halfwords here, so PC should be LR + 0x800",
+			lrBefore: 0x08000104,
+			nn:       0x400,
+			wantPC:   0x08000904,
+		},
+		{
+			name:     "Maximum lower offset",
+			reason:   "0x7FF is +2047 halfwords here, so PC should be LR + 0xFFE",
+			lrBefore: 0x08000104,
+			nn:       0x7FF,
+			wantPC:   0x08001102,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := newBLTestCPU()
+			c.Registers.Common[pc] = instrAddr + pcLead
+			c.Registers.Common[lr] = tt.lrBefore
+			c.Registers.CPSR = initialCPSR
+
+			wantRegisters := c.Registers.Common
+			wantRegisters[pc] = tt.wantPC
+			wantRegisters[lr] = wantReturn
+
+			opcode := uint32(0xF800) | tt.nn
+
+			c.LongBranchWithLinkLower(opcode)
+
+			for i, want := range wantRegisters {
+				if got := c.Registers.Common[i]; got != want {
+					t.Errorf(
+						"Reason: %s\nRegister R%d mismatch (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+						tt.reason, i, opcode, want, got,
+					)
+				}
+			}
+
+			if c.Registers.CPSR != initialCPSR {
+				t.Errorf(
+					"Reason: %s\nCPSR mismatch (opcode=%#04x)\nExpected: %#08X\nGot:      %#08X",
+					tt.reason, opcode, initialCPSR, c.Registers.CPSR,
+				)
+			}
+		})
+	}
+}
+
+func TestLongBranchWithLinkSequence(t *testing.T) {
+	const (
+		lr = 14
+		pc = 15
+
+		pcLead      = uint32(4)
+		firstAddr   = uint32(0x08000100)
+		wantReturn  = uint32(0x08000105)
+		initialCPSR = CPSR(0x0000003F) | CPSR(thumbTestNZCV)
+	)
+
+	tests := []struct {
+		name   string
+		reason string
+		upper  uint32
+		lower  uint32
+		target uint32
+	}{
+		{
+			name:   "Forward call",
+			reason: "BL at 0x08000100 with upper=0x012, lower=0x11E should call 0x08012340",
+			upper:  0x012,
+			lower:  0x11E,
+			target: 0x08012340,
+		},
+		{
+			name:   "Forward call with lower bit 10 set",
+			reason: "BL with upper=0x000, lower=0x400 should call 0x08000904, not branch backwards",
+			upper:  0x000,
+			lower:  0x400,
+			target: 0x08000904,
+		},
+		{
+			name:   "Backward call",
+			reason: "BL with upper=0x7FF, lower=0x77E should call 0x08000000",
+			upper:  0x7FF,
+			lower:  0x77E,
+			target: 0x08000000,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := newBLTestCPU()
+			c.Registers.CPSR = initialCPSR
+
+			wantRegisters := c.Registers.Common
+			wantRegisters[pc] = tt.target
+			wantRegisters[lr] = wantReturn
+
+			first := uint32(0xF000) | tt.upper
+			second := uint32(0xF800) | tt.lower
+
+			c.Registers.Common[pc] = firstAddr + pcLead
+			c.LongBranchWithLinkUpper(first)
+
+			c.Registers.Common[pc] = firstAddr + 2 + pcLead
+			c.LongBranchWithLinkLower(second)
+
+			for i, want := range wantRegisters {
+				if got := c.Registers.Common[i]; got != want {
+					t.Errorf(
+						"Reason: %s\nRegister R%d mismatch (first=%#04x, second=%#04x)\nExpected: %#08X\nGot:      %#08X",
+						tt.reason, i, first, second, want, got,
+					)
+				}
+			}
+
+			if c.Registers.CPSR != initialCPSR {
+				t.Errorf(
+					"Reason: %s\nCPSR mismatch (first=%#04x, second=%#04x)\nExpected: %#08X\nGot:      %#08X",
+					tt.reason, first, second, initialCPSR, c.Registers.CPSR,
+				)
+			}
+		})
+	}
+}
