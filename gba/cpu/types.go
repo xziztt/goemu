@@ -18,14 +18,15 @@ const (
 )
 
 type Registers struct {
-	Common CommonRegisters
-	FIQ    FIQRegisters
-	SVC    SVCRegisters
-	ABT    ABTRegisters
-	IRQ    IRQRegisters
-	UND    UNDRegisters
-	CPSR   CPSR
-	SPSR   SPSR
+	Common         CommonRegisters
+	FIQ            FIQRegisters
+	SVC            SVCRegisters
+	ABT            ABTRegisters
+	IRQ            IRQRegisters
+	UND            UNDRegisters
+	UserSystemBank UserSystemBankRegisters
+	CPSR           CPSR
+	SPSR           SPSR
 }
 
 var registers *Registers
@@ -44,14 +45,15 @@ const (
 )
 
 type (
-	CommonRegisters [16]uint32
-	FIQRegisters    [7]uint32
-	SVCRegisters    [2]uint32
-	ABTRegisters    [2]uint32
-	IRQRegisters    [2]uint32
-	UNDRegisters    [2]uint32
-	CPSR            uint32
-	SPSR            [5]uint32
+	CommonRegisters         [16]uint32
+	FIQRegisters            [7]uint32
+	SVCRegisters            [2]uint32
+	ABTRegisters            [2]uint32
+	IRQRegisters            [2]uint32
+	UNDRegisters            [2]uint32
+	CPSR                    uint32
+	SPSR                    [5]uint32
+	UserSystemBankRegisters [2]uint32
 )
 
 const (

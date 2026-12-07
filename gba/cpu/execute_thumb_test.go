@@ -3834,7 +3834,7 @@ func TestLongBranchWithLinkUpper(t *testing.T) {
 
 			opcode := uint32(0xF000) | tt.nn
 
-			c.LongBranchWithLinkUpper(opcode)
+			c.LongBranchWithLinkUpper(uint16(opcode))
 
 			for i, want := range wantRegisters {
 				if got := c.Registers.Common[i]; got != want {
@@ -3916,7 +3916,7 @@ func TestLongBranchWithLinkLower(t *testing.T) {
 
 			opcode := uint32(0xF800) | tt.nn
 
-			c.LongBranchWithLinkLower(opcode)
+			c.LongBranchWithLinkLower(uint16(opcode))
 
 			for i, want := range wantRegisters {
 				if got := c.Registers.Common[i]; got != want {
@@ -3991,10 +3991,10 @@ func TestLongBranchWithLinkSequence(t *testing.T) {
 			second := uint32(0xF800) | tt.lower
 
 			c.Registers.Common[pc] = firstAddr + pcLead
-			c.LongBranchWithLinkUpper(first)
+			c.LongBranchWithLinkUpper(uint16(first))
 
 			c.Registers.Common[pc] = firstAddr + 2 + pcLead
-			c.LongBranchWithLinkLower(second)
+			c.LongBranchWithLinkLower(uint16(second))
 
 			for i, want := range wantRegisters {
 				if got := c.Registers.Common[i]; got != want {
@@ -4013,4 +4013,180 @@ func TestLongBranchWithLinkSequence(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSoftwareInterruptAndBreakpoint(t *testing.T) {
+	const (
+		lr = 14
+		pc = 15
+
+		pcLead    = uint32(4)
+		instrAddr = uint32(0x08000200)
+	)
+
+	tests := []struct {
+		name       string
+		reason     string
+		nn         uint16
+		cpsr       CPSR
+		wantCPSR   CPSR
+		wantReturn uint32
+	}{
+		{
+			name:       "SWI from System mode",
+			reason:     "SWI from System mode should enter SVC mode in ARM state with IRQs disabled and flags kept",
+			nn:         0x06,
+			cpsr:       CPSR(0xA000003F),
+			wantCPSR:   CPSR(0xA0000093),
+			wantReturn: 0x08000202,
+		},
+		{
+			name:       "SWI from User mode",
+			reason:     "SWI from User mode should enter SVC mode in ARM state with IRQs disabled and flags kept",
+			nn:         0x06,
+			cpsr:       CPSR(0x60000030),
+			wantCPSR:   CPSR(0x60000093),
+			wantReturn: 0x08000202,
+		},
+		{
+			name:       "SWI keeps FIQ disable bit",
+			reason:     "SWI should leave the F bit unchanged and set the I bit",
+			nn:         0x06,
+			cpsr:       CPSR(0x2000007F),
+			wantCPSR:   CPSR(0x200000D3),
+			wantReturn: 0x08000202,
+		},
+		{
+			name:       "SWI with IRQs already disabled",
+			reason:     "SWI should keep the I bit set when it was already set",
+			nn:         0x06,
+			cpsr:       CPSR(0x000000BF),
+			wantCPSR:   CPSR(0x00000093),
+			wantReturn: 0x08000202,
+		},
+		{
+			name:       "SWI number zero",
+			reason:     "The SWI number does not change the exception entry",
+			nn:         0x00,
+			cpsr:       CPSR(0xA000003F),
+			wantCPSR:   CPSR(0xA0000093),
+			wantReturn: 0x08000202,
+		},
+		{
+			name:       "SWI number 0xFF",
+			reason:     "The SWI number does not change the exception entry",
+			nn:         0xFF,
+			cpsr:       CPSR(0xA000003F),
+			wantCPSR:   CPSR(0xA0000093),
+			wantReturn: 0x08000202,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			memory := &Memory{
+				EWRam: make([]byte, 256*1024),
+				IWRam: make([]byte, 32*1024),
+			}
+
+			c := &CPU{
+				Memory:    memory,
+				Registers: &Registers{},
+				Bus:       NewBus(memory),
+			}
+
+			for i := range c.Registers.Common {
+				c.Registers.Common[i] = 0xA0000000 + uint32(i)
+			}
+			c.Registers.Common[pc] = instrAddr + pcLead
+			c.Registers.CPSR = tt.cpsr
+
+			originalRegisters := c.Registers.Common
+
+			origMode, err := c.GetCurrentMode()
+			if err != nil {
+				t.Fatalf("getCurrentMode failed before SWI: %v", err)
+			}
+
+			opcode := uint16(0xDF00) | tt.nn
+
+			c.SoftwareInterruptAndBreakpoint(opcode)
+
+			for i := 0; i <= 12; i++ {
+				if got := c.Registers.Common[i]; got != originalRegisters[i] {
+					t.Errorf(
+						"Reason: SWI should not change R0-R12\nRegister R%d mismatch (opcode=%#06x)\nExpected: %#010x\nGot:      %#010x",
+						i, opcode, originalRegisters[i], got,
+					)
+				}
+			}
+
+			if got := c.Registers.Common[lr]; got != tt.wantReturn {
+				t.Errorf(
+					"Reason: %s\nLR_svc should hold the address of the next instruction (opcode=%#06x)\nExpected: %#010x\nGot:      %#010x",
+					tt.reason, opcode, tt.wantReturn, got,
+				)
+			}
+
+			if got := c.Registers.Common[pc]; got != 0x00000008 {
+				t.Errorf(
+					"Reason: %s\nPC should be the SWI vector (opcode=%#06x)\nExpected: %#010x\nGot:      %#010x",
+					tt.reason, opcode, uint32(0x00000008), got,
+				)
+			}
+
+			if got := c.Registers.CPSR; got != tt.wantCPSR {
+				t.Errorf(
+					"Reason: %s\nCPSR mismatch (opcode=%#06x)\nExpected: %#010x\nGot:      %#010x",
+					tt.reason, opcode, uint32(tt.wantCPSR), uint32(got),
+				)
+			}
+
+			if got := c.Registers.SPSR[SPSR_svc]; got != uint32(tt.cpsr) {
+				t.Errorf(
+					"Reason: %s\nSPSR_svc should hold the CPSR from before the SWI (opcode=%#06x)\nExpected: %#010x\nGot:      %#010x",
+					tt.reason, opcode, uint32(tt.cpsr), got,
+				)
+			}
+
+			c.BankSwitch(SVC, origMode)
+
+			if got := c.Registers.Common[13]; got != originalRegisters[13] {
+				t.Errorf(
+					"Reason: Switching back from SVC should restore the original R13 (opcode=%#06x)\nExpected: %#010x\nGot:      %#010x",
+					opcode, originalRegisters[13], got,
+				)
+			}
+
+			if got := c.Registers.Common[lr]; got != originalRegisters[lr] {
+				t.Errorf(
+					"Reason: Switching back from SVC should restore the original R14 (opcode=%#06x)\nExpected: %#010x\nGot:      %#010x",
+					opcode, originalRegisters[lr], got,
+				)
+			}
+		})
+	}
+
+	t.Run("BKPT panics", func(t *testing.T) {
+		memory := &Memory{
+			EWRam: make([]byte, 256*1024),
+			IWRam: make([]byte, 32*1024),
+		}
+
+		c := &CPU{
+			Memory:    memory,
+			Registers: &Registers{},
+			Bus:       NewBus(memory),
+		}
+		c.Registers.Common[pc] = instrAddr + pcLead
+		c.Registers.CPSR = CPSR(0x0000003F)
+
+		defer func() {
+			if recover() == nil {
+				t.Errorf("Reason: BKPT is undefined on ARMv4 and should panic\nopcode=%#06x did not panic", uint16(0xBE00))
+			}
+		}()
+
+		c.SoftwareInterruptAndBreakpoint(0xBE00)
+	})
 }

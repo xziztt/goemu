@@ -72,13 +72,15 @@ func (c *CPU) switchModes() {
 func (c *CPU) skip(cycles uint32) {
 }
 
-func (c *CPU) getCurrentMode() (CPUModes, error) {
+func (c *CPU) GetCurrentMode() (CPUModes, error) {
 	return ToCPUModeType(uint32(c.Registers.CPSR) & 0x1F)
 }
 
 func (c *CPU) BankSwitch(oldMode CPUModes, newMode CPUModes) {
 	// store the existing mode's registers into it's bank register
 	switch oldMode {
+	case User, System:
+		c.Registers.UserSystemBank = UserSystemBankRegisters([]uint32{c.Registers.Common[13], c.Registers.Common[14]})
 	case FIQ:
 		currFIQ := []uint32{c.Registers.Common[8], c.Registers.Common[9], c.Registers.Common[10], c.Registers.Common[11], c.Registers.Common[12], c.Registers.Common[13], c.Registers.Common[14]}
 		c.Registers.FIQ = FIQRegisters(currFIQ)
@@ -93,6 +95,9 @@ func (c *CPU) BankSwitch(oldMode CPUModes, newMode CPUModes) {
 	}
 
 	switch newMode {
+	case User, System:
+		c.Registers.Common[SP] = c.Registers.UserSystemBank[0]
+		c.Registers.Common[LR] = c.Registers.UserSystemBank[1]
 	case FIQ:
 		for i, j := 8, 0; i <= 14 && j <= 7; i, j = i+1, j+1 {
 			c.Registers.Common[i] = c.Registers.FIQ[j]

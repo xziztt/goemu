@@ -1,6 +1,7 @@
 package cpu
 
 import (
+	"fmt"
 	"math/bits"
 )
 
@@ -940,7 +941,7 @@ func (c *CPU) UnconditionalBranch(opcode uint16) {
 
 // THUMB.19 long branch with link
 
-func (c *CPU) LongBranchWithLinkUpper(opcode uint32) {
+func (c *CPU) LongBranchWithLinkUpper(opcode uint16) {
 	nn := uint32(opcode & 0x7FF)
 	// move sign bit into 31st bit, and use int32 >> 21 to extend it
 	offset := int32(nn<<21) >> 21
@@ -948,7 +949,7 @@ func (c *CPU) LongBranchWithLinkUpper(opcode uint32) {
 	c.Registers.Common[LR] = c.Registers.Common[PC] + uint32(offset)<<12
 }
 
-func (c *CPU) LongBranchWithLinkLower(opcode uint32) {
+func (c *CPU) LongBranchWithLinkLower(opcode uint16) {
 	nn := uint32(opcode & 0x7FF)
 	// no need to sign extend since sign is at the upper half
 	// lower does 2 operations:
@@ -960,4 +961,35 @@ func (c *CPU) LongBranchWithLinkLower(opcode uint32) {
 	// The next instruction to execute will be curr instruction addr + 2, which is PC - 2
 	c.Registers.Common[LR] = (c.Registers.Common[PC] - 2) | 1
 	c.Registers.Common[PC] = target
+}
+
+// THUMB.17 software interrupt and breakpoint
+func (c *CPU) SoftwareInterruptAndBreakpoint(opcode uint16) {
+	op := (opcode >> 8) & 0xFF
+
+	switch op {
+	case 0b11011111:
+		// store the return addr, it will be PC - 2
+		returnAddr := c.Registers.Common[PC] - 2
+		currCPSR := c.Registers.CPSR
+		currMode, err := c.GetCurrentMode()
+		if err != nil {
+			panic("invalid CPU mode")
+		}
+		// switch to supervisor mode
+		c.BankSwitch(currMode, SVC)
+		c.Registers.Common[LR] = returnAddr
+		c.Registers.SPSR[SPSR_svc] = uint32(currCPSR)
+		// set but 0-4 of CPSR to 0x13 for SVC mode
+		c.Registers.CPSR = (c.Registers.CPSR &^ 0x1F) | 0x13
+		// set to ARM state
+		c.Registers.SetCPSRBit(THUMB_CPSR, 0)
+		// turn off IRQ
+		c.Registers.SetCPSRBit(IRQ_CPSR, 1)
+		// set to 0x08 which denotes SWI in the exception vector table, on GBA the table is in the BIOS
+		c.Registers.Common[PC] = 0x08
+	case 0b10111110:
+		panic(fmt.Sprintf("BKPT undefined for ARMv4 at opcode=%x, pc=%x", opcode, c.Registers.Common[PC]))
+
+	}
 }
