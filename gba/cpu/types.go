@@ -8,18 +8,6 @@ const (
 	THUMB
 )
 
-type CPUModes int
-
-const (
-	User   CPUModes = iota // Normal application level mode
-	System                 // Privileged application level mode
-	FIQ                    // Fast interrupt request mode, handles important and time-critical interrupts
-	SVC                    // Supervisor mode, handles syscalls if required
-	ABT                    // Memory access exception mode
-	IRQ                    // Interrupt request mode
-	UND                    // Undefined instruction mode
-)
-
 type ShiftType uint32
 
 const (
