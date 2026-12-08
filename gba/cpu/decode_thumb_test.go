@@ -40,7 +40,7 @@ func TestThumbFormatPredicates(t *testing.T) {
 		{"THUMB.3 isMCAS", isMCAS},
 		{"THUMB.4 isALU", isALU},
 		{"THUMB.5 isHiRegisterOps", isHiRegisterOps},
-		{"THUMB.6 isMemoryLoadStore", isMemoryLoadStore},
+		{"THUMB.6 isMemoryLoadStore", isLoadPCRelative},
 		{"THUMB.7 isLoadStoreWithRegister", isLoadStoreWithRegister},
 		{"THUMB.8 isLoadStoreSignExtended", isLoadStoreSignExtended},
 		{"THUMB.9 isLoadStoreWithImmOffset", isLoadStoreWithImmOffset},

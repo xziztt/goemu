@@ -24,7 +24,7 @@ func isHiRegisterOps(opcode uint16) bool {
 	return isValidMask(0b1111110000000000, opcode, 0b0100010000000000)
 }
 
-func isMemoryLoadStore(opcode uint16) bool {
+func isLoadPCRelative(opcode uint16) bool {
 	return isValidMask(0b1111100000000000, opcode, 0b0100100000000000)
 }
 
@@ -73,10 +73,59 @@ func isUnconditionalBranch(opcode uint16) bool {
 	return isValidMask(0b1111100000000000, opcode, 0b1110000000000000)
 }
 
-// func isLongBranchWithLink(opcode uint16) bool {
-// 	return isValidMask(0b)
-// }
+func isLongBranchWithLinkUpper(opcode uint16) bool {
+	return isValidMask(0b1111100000000000, opcode, 0b1111000000000000)
+}
+
+func isLongBranchWithLinkLower(opcode uint16) bool {
+	return isValidMask(0b1111100000000000, opcode, 0b1111100000000000)
+}
 
 func isSoftwareIntrrOrBreakpoint(opcode uint16) bool {
 	return isValidMask(0b1111111100000000, opcode, 0b1101111100000000) || isValidMask(0b1111111100000000, opcode, 0b1011111000000000)
+}
+
+func (c *CPU) DecodeThumb(opcode uint16) {
+	switch {
+	case isMoveShiftedRegister(opcode):
+		c.MoveShiftedRegister(opcode)
+	case isAddOrSub(opcode):
+		c.AddSub(opcode)
+	case isMCAS(opcode):
+		c.MovCmpAddSubImm(opcode)
+	case isALU(opcode):
+		c.ALUOperations(opcode)
+	case isHiRegisterOps(opcode):
+		c.HiRegisterOperations(opcode)
+	case isLoadPCRelative(opcode):
+		c.LoadPCRelative(opcode)
+	case isLoadStoreWithRegister(opcode):
+		c.LoadStoreWithRegisterOffset(opcode)
+	case isLoadStoreSignExtended(opcode):
+		c.LoadStoreSignExtended(opcode)
+	case isLoadStoreWithImmOffset(opcode):
+		c.LoadStoreWithImmOffset(opcode)
+	case isLoadStoreHalfWord(opcode):
+		c.LoadStoreHalfWord(opcode)
+	case isLoadStoreSPRelative(opcode):
+		c.LoadStoreSPRelative(opcode)
+	case isGetRelativeAddress(opcode):
+		c.GetRelativeAddress(opcode)
+	case isAddOffsetToSp(opcode):
+		c.AddOffsetToStackPointer(opcode)
+	case isPushPop(opcode):
+		c.PushPopRegisters(opcode)
+	case isMultipleLoadStore(opcode):
+		c.MultipleLoadStore(opcode)
+	case isConditionalBranch(opcode):
+		c.ConditionalBranch(opcode)
+	case isUnconditionalBranch(opcode):
+		c.UnconditionalBranch(opcode)
+	case isLongBranchWithLinkLower(opcode):
+		c.LongBranchWithLinkLower(opcode)
+	case isLongBranchWithLinkUpper(opcode):
+		c.LongBranchWithLinkUpper(opcode)
+	case isSoftwareIntrrOrBreakpoint(opcode):
+		c.SoftwareInterruptAndBreakpoint(opcode)
+	}
 }

@@ -605,7 +605,7 @@ func (c *CPU) LoadStoreSignExtended(opcode uint16) {
 }
 
 // Load/Store with register offset
-func (c *CPU) LoadStoreWithRegisterOffset(opcode uint32) {
+func (c *CPU) LoadStoreWithRegisterOffset(opcode uint16) {
 	var (
 		rd = opcode & 0x7
 		rb = (opcode >> 3) & 0x7
@@ -990,6 +990,5 @@ func (c *CPU) SoftwareInterruptAndBreakpoint(opcode uint16) {
 		c.Registers.Common[PC] = 0x08
 	case 0b10111110:
 		panic(fmt.Sprintf("BKPT undefined for ARMv4 at opcode=%x, pc=%x", opcode, c.Registers.Common[PC]))
-
 	}
 }

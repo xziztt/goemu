@@ -255,7 +255,7 @@ func isDataProcessing(opcode uint32) bool {
 	return isMatch(opcode, 0b0000_1100_0000_0000_0000_0000_0000_0000, 0b0000_0000_0000_0000_0000_0000_0000_0000)
 }
 
-func (c *CPU) decodeArm32(op uint32) {
+func (c *CPU) DecodeArm32(op uint32) {
 	switch {
 	case isDataProcessing(op):
 		c.DataProcessing(op)

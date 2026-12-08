@@ -2034,7 +2034,7 @@ func TestLoadStoreRegisterOffset(t *testing.T) {
 			wantRegisters[rd] = tt.wantRd
 
 			opcode := uint32(0x5000) | tt.op<<10 | ro<<6 | rb<<3 | rd
-			c.LoadStoreWithRegisterOffset(opcode)
+			c.LoadStoreWithRegisterOffset(uint16(opcode))
 
 			for index, expected := range wantRegisters {
 				if got := c.Registers.Common[index]; got != expected {
