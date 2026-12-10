@@ -4,7 +4,7 @@ import (
 	"math/bits"
 )
 
-func (c *CPU) handleShift(value uint32, shift ShiftType, amount uint32) (uint8, uint32) {
+func (c *CPU) handleShift(value uint32, shift ShiftType, amount uint32) (uint32, uint32) {
 	var res uint32
 	var carryOut uint32
 
@@ -13,18 +13,19 @@ func (c *CPU) handleShift(value uint32, shift ShiftType, amount uint32) (uint8, 
 		res = value << amount
 		carryOut = (value >> (32 - amount)) & 0x1
 	// Logical shift right
+	// LSR # 0 -> LSR#32
 	case LSR:
 		if amount == 0 {
-			amount = value
+			amount = 32
 		}
 		carryOut = (value >> (amount - 1)) & 0x1
 		res = value >> amount
-	// Arithmetic Shift Right
+	// Arithmetic Shift Right, ASR#0 = ASR#32
 	case ASR:
 		if amount == 0 {
-			amount = value
+			amount = 32
 		}
-		res = uint32(int32(value)>>amount) & 0x1
+		res = uint32(int32(value) >> amount)
 		carryOut = (value >> (amount - 1)) & 0x1
 	// Rotate Right
 	case ROR:
@@ -38,14 +39,16 @@ func (c *CPU) handleShift(value uint32, shift ShiftType, amount uint32) (uint8, 
 				// set 31st bit of res as 1 (carry should rotate right)
 				res = res | 0x80000000
 			}
+			carryOut = (value & 0x1)
 
 		} else {
 			// else do a normal shift to the right by amount
 			res = bits.RotateLeft32(value, -int(amount))
+			carryOut = (res >> 31) & 0x1
+
 		}
-		carryOut = (res >> 31) & 0x1
 	}
-	return uint8(res), carryOut
+	return uint32(res), carryOut
 }
 
 // TODO: handle fetch decode loop for the next instruction after this is executed
@@ -73,15 +76,17 @@ func (c *CPU) Branch(opcode uint32) {
 		c.Registers.Common[LR] = c.Registers.Common[PC] - 4
 	}
 
-	// 3-0   nn - Signed Offset , step 4      (-32M..+32M in steps of 4)
+	// 23-0   nn - Signed Offset , step 4      (-32M..+32M in steps of 4)
 	// This tells how many steps of 4 bytes should be taken to reach
 	// store the last 24 bits which represent nn, which means there are nn * 4 bytes from the current PC to jump to
 	// (PC + 8 + 4*nn basically)
 	// ARM follows a decode -> fetch -> exec pipeline, so if current isntr is in execute phase, that means pc is at +8 already
 
-	// opcode << 8 gives you last 24 bits, now right shift these by 8 to give you signed representation, left shift by 2 to multiple nn by 4 (>>8<<4 = >> 6)
-	newLoc := uint32((opcode << 8) >> 6)
-	c.Registers.Common[PC] = newLoc
+	nn := (opcode & 0xFFFFFF)
+
+	// opcode << 8 gives you last 24 bits, now right shift these by 8 bits as int32 to give you signed representation, left shift by 2 to multiple nn by 4 (>>8<<4 = >> 6)
+	newLoc := uint32(int32(nn<<8) >> 6)
+	c.Registers.Common[PC] = c.Registers.Common[PC] + newLoc
 }
 
 func (c *CPU) BranchExchange(opcode uint32) {
@@ -569,16 +574,16 @@ func (c *CPU) DataProcessing(opcode uint32) {
 		s               = (opcode >> 20) & 0x1
 		op              = (opcode >> 21) & 0xF
 		imm             = (opcode >> 25) & 0x1
-		op2             uint8
+		op2             uint32
 		carryOut        uint32
 		shiftAmount     uint8
 	)
 
 	if imm == 1 {
 		// if imm = 1, ROR applied based on bits 8-11
-		op2 = uint8(nn)
+		op2 = nn
 		rotate := is
-		op2 = uint8(bits.RotateLeft32(uint32(op2), -int(rotate)))
+		op2 = bits.RotateLeft32(uint32(op2), -int(rotate))
 	} else {
 		// if imm = 0, apply roatate based on 11-4 bits
 		// if imm = 0, we also need to check bit 4 to see if shift amount is an immediate val or in a reg
@@ -587,7 +592,7 @@ func (c *CPU) DataProcessing(opcode uint32) {
 		} else {
 			shiftAmount -= uint8(immShiftAmount)
 		}
-		op2 = uint8(c.Registers.Common[rm])
+		op2 = uint32(uint8(c.Registers.Common[rm]))
 		op2, carryOut = c.handleShift(uint32(op2), ShiftType(uint32(shift)), immShiftAmount)
 	}
 
