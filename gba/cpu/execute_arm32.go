@@ -134,23 +134,22 @@ func (c *CPU) Multiply(opcode uint32) {
 		if instr == MLA {
 			prod += c.Registers.Common[rn]
 		}
-
+		cycles := c.getCyclesForMul(c.Registers.Common[rs])
 		c.Registers.Common[rd] = prod
 
 		// ToDo calculate cycles and then update timings accordingly
-		cycles := c.getCyclesForMul(c.Registers.Common[rs])
 		c.skip(cycles)
 
 		// if set is 1, then set Zero Flag and the Sign Flag,
 		if set {
 			sign := ((prod >> 31) & 0x1)
-			zero := uint32(1)
+			zero := uint32(0)
 			if prod == 0 {
-				zero = 0
+				zero = 1
 			}
 			// clear existing sign bits, set the sign bit using the value of "sign"
-			c.Registers.CPSR = CPSR(uint32(c.Registers.CPSR&^(1<<N)) | (sign & (1 << N)))
-			c.Registers.CPSR = CPSR(uint32(c.Registers.CPSR&^(1<<Z)) | (zero & (1 << Z)))
+			c.Registers.SetCPSRBit(Z, zero)
+			c.Registers.SetCPSRBit(N, sign)
 		}
 
 	case UMULL, UMLAL:
@@ -159,47 +158,47 @@ func (c *CPU) Multiply(opcode uint32) {
 			// if UMLAL, get first 32 bits from rdHI, get second 32 from rdLo and concat them
 			prod += uint64(c.Registers.Common[rd])<<32 | uint64(c.Registers.Common[rn])
 		}
+		cycles := c.getCyclesForMul(c.Registers.Common[rs])
+		c.skip(cycles)
 
 		c.Registers.Common[rd] = uint32(prod >> 32)
 		c.Registers.Common[rn] = uint32(prod)
 
-		cycles := c.getCyclesForMul(c.Registers.Common[rs])
-		c.skip(cycles)
 		if set {
-			sign := 0
-			zero := 0
-			if prod != 0 {
+			sign := uint32(0)
+			zero := uint32(0)
+			if prod == 0 {
 				zero = 1
 			}
 			if (prod>>63)&0x1 == 1 {
 				sign = 1
 			}
-			c.Registers.CPSR = CPSR(uint32(c.Registers.CPSR&^(1<<N)) | uint32((sign & (1 << N))))
-			c.Registers.CPSR = CPSR(uint32(c.Registers.CPSR&^(1<<Z)) | uint32(zero&(1<<Z)))
+			c.Registers.SetCPSRBit(Z, zero)
+			c.Registers.SetCPSRBit(N, sign)
 		}
 	case SMULL, SMLAL:
-		prod := int64(c.Registers.Common[rm]) * int64(c.Registers.Common[rs])
+		prod := int64(int32(c.Registers.Common[rm])) * int64(int32(c.Registers.Common[rs]))
 		if instr == SMLAL {
 			prod += int64(c.Registers.Common[rd])<<32 | int64(c.Registers.Common[rn])
 		}
+		cycles := c.getCyclesForMul(c.Registers.Common[rs])
 
 		c.Registers.Common[rd] = uint32(prod >> 32)
 		c.Registers.Common[rn] = uint32(prod)
 
-		cycles := c.getCyclesForMul(c.Registers.Common[rs])
 		c.skip(cycles)
 
 		if set {
-			zero := 0
-			sign := 0
+			zero := uint32(0)
+			sign := uint32(0)
 			if (prod>>63)&0x1 == 1 {
 				sign = 1
 			}
 			if prod == 0 {
 				zero = 1
 			}
-			c.Registers.CPSR = CPSR(uint32(c.Registers.CPSR&^(1<<N)) | uint32(sign&(1<<N)))
-			c.Registers.CPSR = CPSR(uint32(c.Registers.CPSR&^(1<<Z)) | uint32(zero&(1<<Z)))
+			c.Registers.SetCPSRBit(N, sign)
+			c.Registers.SetCPSRBit(Z, zero)
 		}
 	}
 }

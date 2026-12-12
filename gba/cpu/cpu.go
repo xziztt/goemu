@@ -116,3 +116,15 @@ func (c *CPU) BankSwitch(oldMode CPUModes, newMode CPUModes) {
 		c.Registers.Common[LR] = c.Registers.UND[1]
 	}
 }
+
+func (c *CPU) GetCurrentCPUMode() States {
+	switch c.Registers.GetCPSRBit(THUMB_CPSR) {
+	case 1:
+		return THUMB
+	case 0:
+		return ARM
+	// this would ideally never happen
+	default:
+		panic("Invalid CPU State")
+	}
+}

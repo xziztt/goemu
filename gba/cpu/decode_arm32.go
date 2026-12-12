@@ -276,6 +276,6 @@ func (c *CPU) DecodeArm32(op uint32) {
 	case isSingleDataTransfer(op):
 		c.SingleDataTransfer(op)
 	default:
-		panic(fmt.Sprintf("invalid opcode at %v, value: %v", c.Registers.Common[PC], op))
+		panic(fmt.Sprintf("invalid opcode at %08X, value: %08X", c.Registers.Common[PC], op))
 	}
 }
