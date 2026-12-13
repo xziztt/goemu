@@ -216,7 +216,7 @@ func (c *CPU) SingleDataTransfer(opcode uint32) {
 		pre  = opcode>>24&0x1 == 1
 		up   = opcode>>23&0x1 == 1
 		byte = opcode>>22&0x1 == 1
-		//wb   = opcode>>21&0x1 == 1 && !pre
+		wb   = opcode>>21&0x1 == 1 || !pre
 		load = opcode>>20&0x1 == 1
 		rn   = opcode >> 16 & 0xF
 		rd   = opcode >> 12 & 0xF
@@ -260,14 +260,13 @@ func (c *CPU) SingleDataTransfer(opcode uint32) {
 			// if shift is for 32, it is RRX which means rotate right with carry flag participating
 			if shiftAmount == 0 {
 				// shift everything by 1
-				offset = uint32(c.Registers.Common[or] >> 1)
+				offset = uint32(c.Registers.Common[or]) >> 1
 				// if carry bit is set
-				carry := (c.Registers.CPSR<<C)&0x1 == 1
-				if carry {
+				carry := c.Registers.GetCPSRBit(C)
+				if carry == 1 {
 					// set 31st bit of offset as 1 (carry should rotate right)
 					offset = offset | 0x80000000
 				}
-
 			} else {
 				// else do a normal shift to the right by shiftAmount
 				offset = bits.RotateLeft32(c.Registers.Common[or], -int(shiftAmount))
@@ -316,6 +315,20 @@ func (c *CPU) SingleDataTransfer(opcode uint32) {
 			c.Bus.Write8(addr, uint8(val))
 		} else {
 			c.Bus.Write32(addr, val)
+		}
+	}
+
+	// in pre indexed mode, the addr value is addr +- offset, so in case of wb, write it back directly
+	// in case of post indexed mode, addr value is just the base address, so manually do a +- loc to the addr before write back
+	if wb {
+		if !pre {
+			if up {
+				c.Registers.Common[rn] = addr + offset
+			} else {
+				c.Registers.Common[rn] = addr - offset
+			}
+		} else {
+			c.Registers.Common[rn] = addr
 		}
 	}
 }
