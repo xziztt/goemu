@@ -88,18 +88,20 @@ const (
 	N          CPSRIndex = 31
 )
 
-func (r *Registers) GetSPSRLoc() uint32 {
-	mode := r.CPSR & 0x1F
+func (r *Registers) GetSPSRLoc(mode CPUModes) uint32 {
 	switch mode {
-	case 0x11:
+	// since User and CPU does not have banked registers, return current CPSR
+	case User, System:
+		return uint32(r.CPSR)
+	case FIQ:
 		return SPSR_fiq
-	case 0x12:
+	case SVC:
 		return SPSR_svc
-	case 0x13:
+	case ABT:
 		return SPSR_abt
-	case 0x14:
+	case IRQ:
 		return SPSR_irq
-	case 0x15:
+	case UND:
 		return SPSR_und
 	}
 	panic("unedfined")
