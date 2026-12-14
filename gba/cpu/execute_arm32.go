@@ -348,8 +348,15 @@ func (c *CPU) MRS(opcode uint32) {
 	rd := (opcode >> 12) & 0xF
 
 	if spsr {
-		// Last 5 bits of CPSR denotes the mode
-		spsrPos := c.Registers.GetSPSRLoc()
+		cpuMode, err := c.GetCurrentMode()
+		if err != nil {
+			panic("invalid cpu mode")
+		}
+		if cpuMode == User || cpuMode == System {
+			c.Registers.Common[rd] = uint32(c.Registers.CPSR)
+			return
+		}
+		spsrPos := c.Registers.GetSPSRLoc(cpuMode)
 		c.Registers.Common[rd] = c.Registers.SPSR[spsrPos]
 	} else {
 		c.Registers.Common[rd] = uint32(c.Registers.CPSR)
@@ -370,12 +377,14 @@ func (c *CPU) MSR(opcode uint32) {
 	writeMask := uint32(0)
 	// bits 16-19 denotes what mask to apply during writes
 
+	// write only the control field
 	if (opcode>>16)&0x1 == 1 {
-		writeMask |= 0xFF000000
+		writeMask |= 0x000000FF
 	}
 
+	// write only the flag bits 24-31
 	if (opcode>>19)&0x1 == 1 {
-		writeMask |= 0xFF
+		writeMask |= 0xFF000000
 	}
 
 	// if immediate the direct value to write will be at 0-8
@@ -387,15 +396,27 @@ func (c *CPU) MSR(opcode uint32) {
 		// apply mask and write into SPSR loc
 		// select all bits other bits than the masked ones, clear out the write masked bits, write only into the cleared bits
 	} else {
-		rd := opcode & 0xF
-		value = c.Registers.Common[rd]
+		rs := opcode & 0xF
+		value = c.Registers.Common[rs]
+	}
+	cpuMode, err := c.GetCurrentMode()
+	if err != nil {
+		panic("invalid cpu mode")
 	}
 
 	if r == 1 {
-		spsrLoc := c.Registers.GetSPSRLoc()
+		// get current CPU mode
+		spsrLoc := c.Registers.GetSPSRLoc(cpuMode)
 		c.Registers.SPSR[spsrLoc] = (c.Registers.SPSR[spsrLoc] &^ writeMask) | (value & writeMask)
 	} else {
+		// clear out the T bit, do not allow MSR to change cpu modes
+
+		writeMask &^= (1 << 5)
 		c.Registers.CPSR = CPSR(uint32(c.Registers.CPSR&^CPSR(writeMask)) | uint32(value&writeMask))
+		if (opcode>>16)&0x1 == 1 {
+			newMode := CPUModes((value & writeMask) & 0x1F)
+			c.BankSwitch(cpuMode, newMode)
+		}
 	}
 }
 
