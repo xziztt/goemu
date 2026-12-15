@@ -4,14 +4,22 @@ import (
 	"math/bits"
 )
 
-func (c *CPU) handleShift(value uint32, shift ShiftType, amount uint32) (uint32, uint32) {
+func (c *CPU) handleShift(value uint32, shift ShiftType, amount uint32, shiftByRegister uint32) (uint32, uint32) {
 	var res uint32
-	var carryOut uint32
-
+	// carryout is the last bit shifted out of the register during that operation
+	carryOut := c.Registers.GetCPSRBit(C)
+	if amount == 0 && shiftByRegister == 0x1 {
+		return value, carryOut
+	}
 	switch shift {
 	case LSL:
-		res = value << amount
-		carryOut = (value >> (32 - amount)) & 0x1
+		if amount == 0 {
+			res = value
+			carryOut = c.Registers.GetCPSRBit(C)
+		} else {
+			res = value << amount
+			carryOut = (value >> (32 - amount)) & 0x1
+		}
 	// Logical shift right
 	// LSR # 0 -> LSR#32
 	case LSR:
@@ -22,10 +30,11 @@ func (c *CPU) handleShift(value uint32, shift ShiftType, amount uint32) (uint32,
 		res = value >> amount
 	// Arithmetic Shift Right, ASR#0 = ASR#32
 	case ASR:
-		if amount == 0 {
+		if amount == 0 || amount > 32 {
 			amount = 32
 		}
-		res = uint32(int32(value) >> amount)
+
+		res = uint32(int64(int32(value)) >> amount)
 		carryOut = (value >> (amount - 1)) & 0x1
 	// Rotate Right
 	case ROR:
@@ -436,14 +445,14 @@ func (c *CPU) HalfWord(opcode uint32) {
 		load      = opcode >> 20 & 0x1
 		rn        = opcode >> 16 & 0xF
 		rd        = opcode >> 12 & 0xF
-		operation = (opcode >> 5) & 0x11
+		operation = (opcode >> 5) & 0x3
 		base      = c.Registers.Common[rn]
 		loc       uint32
 	)
 
 	var offset uint32
 	// if imm flag is set, directly read from bits 0-3 (lower) and 8-11 (upper)
-	if imm == 0 {
+	if imm == 1 {
 		offset = (opcode & 0xF) | (((opcode >> 8) & 0xF) << 4)
 	} else {
 		// Read from offset register
@@ -477,24 +486,35 @@ func (c *CPU) HalfWord(opcode uint32) {
 		case LDRH:
 			// if addr is odd, then ARM7TDMI reads the value and then does a ROR by 8 bits
 			if loc&0x1 == 1 {
-				val := bits.RotateLeft32(uint32(c.Bus.Read16(loc)), int(-8))
-				c.Registers.Common[rd] = val
+				val := bits.RotateLeft16(c.Bus.Read16(loc&^1), int(-8))
+				c.Registers.Common[rd] = uint32(val)
+			} else {
+				c.Registers.Common[rd] = uint32(c.Bus.Read16(loc))
 			}
 		// For LDSRB, we take the signed 8 bit value and extend it to 32 bit then store into Rd
 		// signed integers are represented in 2s complement form
 		case LDRSB:
 			val := c.Bus.Read8(loc)
-			c.Registers.Common[rd] = uint32(int32(int8(val)))
+			c.Registers.Common[rd] = uint32(int8(val))
 		// Load 16 bit, sign extend to 32 bit and load into rd
 		case LDRSH:
-			val := c.Bus.Read16(loc)
-			c.Registers.Common[rd] = uint32(int32(int16(val)))
+			// if addr is odd, read a single byte
+			if loc&0x1 == 1 {
+				c.Registers.Common[rd] = uint32(int8(c.Bus.Read8(loc)))
+			} else {
+				val := c.Bus.Read16(loc)
+				c.Registers.Common[rd] = uint32(int32(int16(val)))
+			}
 		}
 	}
 
 	// write back calculated addr into rn
 	if wb == 1 || pre != 1 {
-		c.Registers.Common[rn] = loc
+		if pre == 1 {
+			c.Registers.Common[rn] = loc
+		} else {
+			c.Registers.Common[rn] = base
+		}
 	}
 }
 
@@ -511,6 +531,7 @@ func (c *CPU) Block(opcode uint32) {
 	)
 	ones := bits.OnesCount16(uint16(registers))
 	base := c.Registers.Common[rn]
+	baseWritten := false
 	var startAddr uint32
 
 	// find starting addr offset, calc by number of bits in register mask * 4 bytes block
@@ -543,6 +564,9 @@ func (c *CPU) Block(opcode uint32) {
 		for i := 0; i < 16; i += 1 {
 			// check if bit is set, if yes load value into register from addr
 			if registers&0x1 == 1 {
+				if uint32(i) == rn {
+					baseWritten = true
+				}
 				c.Registers.Common[i] = c.Bus.Read32(startAddr)
 				startAddr += 4
 			}
@@ -562,7 +586,8 @@ func (c *CPU) Block(opcode uint32) {
 	// Incrmement of decrement BA with the amount of bytes transferred and store it into base register
 	// value of pre doesn't matter here, as pre is only responsible for determining which location to access relative to the BP
 	// wb is resposilbe for calculating the new BP itself
-	if wb == 1 {
+	// in case rn is included in the registers list to write to in load, ignore wb
+	if wb == 1 && !baseWritten {
 		switch up {
 		case 0x0:
 			c.Registers.Common[rn] = base - offset
@@ -587,12 +612,19 @@ func (c *CPU) SingleDataSwap(opcode uint32) {
 		c.Bus.Write8(base, uint8(sourceVal))
 		c.Registers.Common[rd] = val
 	} else {
-		val = c.Bus.Read32(base)
-		c.Bus.Write32(base, sourceVal)
+		var aligned uint32
+		if base&0x3 == 2 {
+			aligned = base &^ 3
+		} else {
+			aligned = base
+		}
+		val = bits.RotateLeft32(c.Bus.Read32(aligned), -int(base&0x3)*8)
+		c.Bus.Write32(aligned, sourceVal)
 		c.Registers.Common[rd] = val
 	}
 }
 
+// TODO: handle cases where an exception occurs
 func (c *CPU) DataProcessing(opcode uint32) {
 	var (
 		nn              = opcode & 0xFF       // if immediate
@@ -608,151 +640,429 @@ func (c *CPU) DataProcessing(opcode uint32) {
 		op              = (opcode >> 21) & 0xF
 		imm             = (opcode >> 25) & 0x1
 		op2             uint32
-		carryOut        uint32
-		shiftAmount     uint8
+		carryOut        = c.Registers.GetCPSRBit(C)
+		shiftAmount     uint32
 	)
+
+	rnVal := c.Registers.Common[rn]
+	if imm == 0 && shiftByRegister == 1 && rn == PC {
+		rnVal += 4
+	}
 
 	if imm == 1 {
 		// if imm = 1, ROR applied based on bits 8-11
 		op2 = nn
-		rotate := is
+		rotate := is * 2
 		op2 = bits.RotateLeft32(uint32(op2), -int(rotate))
+		if rotate != 0 {
+			carryOut = (op2 >> 31) & 0x1
+		}
 	} else {
 		// if imm = 0, apply roatate based on 11-4 bits
 		// if imm = 0, we also need to check bit 4 to see if shift amount is an immediate val or in a reg
 		if shiftByRegister == 1 {
-			shiftAmount = uint8(c.Registers.Common[rs])
+			shiftAmount = c.Registers.Common[rs] & 0xFF
 		} else {
-			shiftAmount -= uint8(immShiftAmount)
+			shiftAmount = immShiftAmount
 		}
-		op2 = uint32(uint8(c.Registers.Common[rm]))
-		op2, carryOut = c.handleShift(uint32(op2), ShiftType(uint32(shift)), immShiftAmount)
+		op2 = uint32(c.Registers.Common[rm])
+		if shiftByRegister == 1 && rm == PC {
+			op2 += 4
+		}
+		op2, carryOut = c.handleShift(uint32(op2), ShiftType(uint32(shift)), uint32(shiftAmount), shiftByRegister)
 	}
-
 	switch op {
 	case 0x0:
-		c.Registers.Common[rd] = c.Registers.Common[rn] & op
+		val := rnVal & op2
+		if s == 1 && rd != PC {
+			if val == 0 {
+				c.Registers.SetCPSRBit(Z, 1)
+			} else {
+				c.Registers.SetCPSRBit(Z, 0)
+			}
+
+			if int32(val) < 0 {
+				c.Registers.SetCPSRBit(N, 1)
+			} else {
+				c.Registers.SetCPSRBit(N, 0)
+			}
+			c.Registers.SetCPSRBit(C, carryOut)
+		}
+		c.Registers.Common[rd] = val
+
 	case 0x1:
-		c.Registers.Common[rd] = c.Registers.Common[rn] ^ op
+		val := rnVal ^ op2
+		if s == 1 && rd != PC {
+			if val == 0 {
+				c.Registers.SetCPSRBit(Z, 1)
+			} else {
+				c.Registers.SetCPSRBit(Z, 0)
+			}
+
+			if int32(val) < 0 {
+				c.Registers.SetCPSRBit(N, 1)
+			} else {
+				c.Registers.SetCPSRBit(N, 0)
+			}
+			c.Registers.SetCPSRBit(C, carryOut)
+		}
+		c.Registers.Common[rd] = val
+
 	case 0x2:
-		c.Registers.Common[rd] = c.Registers.Common[rn] - op
+		val := rnVal - op2
+		signRn := (rnVal >> 31) & 0x1
+		signOp2 := (op2 >> 31) & 0x1
+		signRes := (val >> 31) & 0x1
+		if s == 1 && rd != PC {
+			if val == 0 {
+				c.Registers.SetCPSRBit(Z, 1)
+			} else {
+				c.Registers.SetCPSRBit(Z, 0)
+			}
+
+			if int32(val) < 0 {
+				c.Registers.SetCPSRBit(N, 1)
+			} else {
+				c.Registers.SetCPSRBit(N, 0)
+			}
+			if op2 > rnVal {
+				c.Registers.SetCPSRBit(C, 0)
+			} else {
+				c.Registers.SetCPSRBit(C, 1)
+			}
+
+			if signRn != signOp2 && signRes != signRn {
+				c.Registers.SetCPSRBit(V, 1)
+			} else {
+				c.Registers.SetCPSRBit(V, 0)
+			}
+		}
+		c.Registers.Common[rd] = val
+
 	case 0x3:
-		c.Registers.Common[rd] = op - c.Registers.Common[rn]
+		val := op2 - rnVal
+		signRn := (rnVal >> 31) & 0x1
+		signOp2 := (op2 >> 31) & 0x1
+		signRes := (val >> 31) & 0x1
+
+		if s == 1 && rd != PC {
+			if val == 0 {
+				c.Registers.SetCPSRBit(Z, 1)
+			} else {
+				c.Registers.SetCPSRBit(Z, 0)
+			}
+
+			if int32(val) < 0 {
+				c.Registers.SetCPSRBit(N, 1)
+			} else {
+				c.Registers.SetCPSRBit(N, 0)
+			}
+			if op2 < rnVal {
+				c.Registers.SetCPSRBit(C, 0)
+			} else {
+				c.Registers.SetCPSRBit(C, 1)
+			}
+			if signRn != signOp2 && signOp2 != signRes {
+				c.Registers.SetCPSRBit(V, 1)
+			} else {
+				c.Registers.SetCPSRBit(V, 0)
+			}
+		}
+		c.Registers.Common[rd] = val
+
 	case 0x4:
-		c.Registers.Common[rd] = c.Registers.Common[rn] + op
+		val := rnVal + op2
+		signRn := (rnVal >> 31) & 0x1
+		signOp2 := (op2 >> 31) & 0x1
+		signRes := (val >> 31) & 0x1
+
+		if s == 1 && rd != PC {
+			if val == 0 {
+				c.Registers.SetCPSRBit(Z, 1)
+			} else {
+				c.Registers.SetCPSRBit(Z, 0)
+			}
+
+			if int32(val) < 0 {
+				c.Registers.SetCPSRBit(N, 1)
+			} else {
+				c.Registers.SetCPSRBit(N, 0)
+			}
+
+			// check if uint32 overflow occured, if yes set carry bit
+			if val < rnVal {
+				c.Registers.SetCPSRBit(C, 1)
+			} else {
+				c.Registers.SetCPSRBit(C, 0)
+			}
+
+			if signRn == signOp2 && signOp2 != signRes {
+				c.Registers.SetCPSRBit(V, 1)
+			} else {
+				c.Registers.SetCPSRBit(V, 0)
+			}
+		}
+		c.Registers.Common[rd] = val
+
 	case 0x5:
-		c.Registers.Common[rd] = c.Registers.Common[rn] + op + uint32((c.Registers.CPSR>>29)&0x1)
+		oldC := uint64((c.Registers.CPSR >> 29) & 0x1)
+		sum := uint64(rnVal) + uint64(op2) + oldC
+		val := uint32(sum)
+		signRn := (rnVal >> 31) & 0x1
+		signOp2 := (op2 >> 31) & 0x1
+		signRes := (val >> 31) & 0x1
+		if s == 1 && rd != PC {
+			if val == 0 {
+				c.Registers.SetCPSRBit(Z, 1)
+			} else {
+				c.Registers.SetCPSRBit(Z, 0)
+			}
+
+			if int32(val) < 0 {
+				c.Registers.SetCPSRBit(N, 1)
+			} else {
+				c.Registers.SetCPSRBit(N, 0)
+			}
+			if sum>>32 == 0x1 {
+				c.Registers.SetCPSRBit(C, 1)
+			} else {
+				c.Registers.SetCPSRBit(C, 0)
+			}
+			if signRn == signOp2 && signOp2 != signRes {
+				c.Registers.SetCPSRBit(V, 1)
+			} else {
+				c.Registers.SetCPSRBit(V, 0)
+			}
+		}
+		c.Registers.Common[rd] = val
+
 	case 0x6:
 		// Carry flag = 1 -> No borrow, else borrow
-		c.Registers.Common[rd] = c.Registers.Common[rn] + op + uint32((c.Registers.CPSR>>29)&0x1) - 1
+		oldC := uint64((c.Registers.CPSR >> 29) & 0x1)
+		sum := uint64(rnVal) + uint64(^op2) + oldC
+		val := uint32(sum)
+		signRn := (rnVal >> 31) & 0x1
+		signOp2 := (op2 >> 31) & 0x1
+		signRes := (val >> 31) & 0x1
+		if s == 1 && rd != PC {
+			if val == 0 {
+				c.Registers.SetCPSRBit(Z, 1)
+			} else {
+				c.Registers.SetCPSRBit(Z, 0)
+			}
+
+			if int32(val) < 0 {
+				c.Registers.SetCPSRBit(N, 1)
+			} else {
+				c.Registers.SetCPSRBit(N, 0)
+			}
+
+			if sum>>32 == 0x1 {
+				c.Registers.SetCPSRBit(C, 1)
+			} else {
+				c.Registers.SetCPSRBit(C, 0)
+			}
+			if signRn != signOp2 && signRes != signRn {
+				c.Registers.SetCPSRBit(V, 1)
+			} else {
+				c.Registers.SetCPSRBit(V, 0)
+			}
+		}
+
+		c.Registers.Common[rd] = val
+
 	case 0x7:
-		c.Registers.Common[rd] = op - c.Registers.Common[rn] + uint32((c.Registers.CPSR>>29)&0x1) - 1
+		oldC := uint64(c.Registers.GetCPSRBit(C))
+		sum := uint64(op2) + uint64(^rnVal) + oldC
+		val := uint32(sum)
+		signRn := (rnVal >> 31) & 0x1
+		signOp2 := (op2 >> 31) & 0x1
+		signRes := (val >> 31) & 0x1
+		if s == 1 && rd != PC {
+			if val == 0 {
+				c.Registers.SetCPSRBit(Z, 1)
+			} else {
+				c.Registers.SetCPSRBit(Z, 0)
+			}
+
+			if int32(val) < 0 {
+				c.Registers.SetCPSRBit(N, 1)
+			} else {
+				c.Registers.SetCPSRBit(N, 0)
+			}
+			if sum>>32 == 0x1 {
+				c.Registers.SetCPSRBit(C, 1)
+			} else {
+				c.Registers.SetCPSRBit(C, 0)
+			}
+			if signRn != signOp2 && signOp2 != signRes {
+				c.Registers.SetCPSRBit(V, 1)
+			} else {
+				c.Registers.SetCPSRBit(V, 0)
+			}
+		}
+		c.Registers.Common[rd] = val
+
 	case 0x8:
-		res := c.Registers.Common[rn] & uint32(op2)
-		c.Registers.Common[rd] = res
-		c.Registers.CPSR = (c.Registers.CPSR &^ (1 << N)) | (CPSR(res>>31) << N)
-		c.Registers.CPSR = CPSR((res >> 31) & 0x1)
-		if res == 0 {
-			c.Registers.CPSR &^= 1 << Z
-		} else {
-			c.Registers.CPSR |= 1 << Z
+		res := rnVal & uint32(op2)
+		if s == 1 && rd != PC {
+			c.Registers.SetCPSRBit(N, (res>>31)&0x1)
+			if res == 0 {
+				c.Registers.SetCPSRBit(Z, 1)
+			} else {
+				c.Registers.SetCPSRBit(Z, 0)
+			}
+			c.Registers.SetCPSRBit(C, carryOut)
 		}
-		c.Registers.CPSR = (c.Registers.CPSR &^ (1 << C)) | (CPSR(carryOut) << C)
+
 	case 0x9:
-		res := c.Registers.Common[rn] & uint32(op2)
-		c.Registers.Common[rd] = res
-		c.Registers.CPSR = (c.Registers.CPSR &^ (1 << N)) | (CPSR(res>>31) << N)
-		c.Registers.CPSR = CPSR((res >> 31) & 0x1)
-		if res == 0 {
-			c.Registers.CPSR &^= (1 << Z)
-		} else {
-			c.Registers.CPSR |= (1 << Z)
+		res := rnVal ^ uint32(op2)
+		if s == 1 && rd != PC {
+			c.Registers.SetCPSRBit(N, (res>>31)&0x1)
+			if res == 0 {
+				c.Registers.SetCPSRBit(Z, 1)
+			} else {
+				c.Registers.SetCPSRBit(Z, 0)
+			}
+			c.Registers.SetCPSRBit(C, carryOut)
 		}
-		c.Registers.CPSR = (c.Registers.CPSR &^ (1 << C)) | (CPSR(carryOut) << C)
+
 	// CMP -> Compare and update CPSR flags
 	case 0xA:
 		// C = 1 -> no borrow needed (if rn >= op2)
-		res := int32(c.Registers.Common[rn] - uint32(op2))
-		c.Registers.Common[rd] = uint32(res)
-		c.Registers.CPSR = (c.Registers.CPSR &^ (1 << N)) | (CPSR(res>>31) << N)
-		if res >= 0 {
-			c.Registers.CPSR |= (1 << C)
-		} else {
-			c.Registers.CPSR &^= (1 << C)
+		res := uint32(rnVal - uint32(op2))
+		signRn := (rnVal >> 31) & 0x1
+		signOp2 := (op2 >> 31) & 0x1
+		signRes := (uint32(res) >> 31) & 0x1
+		if s == 1 && rd != PC {
+			if uint32(rnVal) < uint32(op2) {
+				c.Registers.SetCPSRBit(C, 0)
+			} else {
+				c.Registers.SetCPSRBit(C, 1)
+			}
+			if res == 0 {
+				c.Registers.CPSR |= (1 << Z)
+			} else {
+				c.Registers.CPSR &^= (1 << Z)
+			}
+			if uint32(res)>>31 == 0x0 {
+				c.Registers.SetCPSRBit(N, 0)
+			} else {
+				c.Registers.SetCPSRBit(N, 1)
+			}
+			if signRn != signOp2 && signRn != signRes {
+				c.Registers.SetCPSRBit(V, 1)
+			} else {
+				c.Registers.SetCPSRBit(V, 0)
+			}
 		}
-		if res == 0 {
-			c.Registers.CPSR |= (1 << Z)
-		} else {
-			c.Registers.CPSR &^= (1 << Z)
-		}
-		c.Registers.CPSR = (c.Registers.CPSR &^ (1 << C)) | (CPSR(carryOut) << C)
+
 	// CMN -> Same as CMP except operation is +
 	case 0xB:
-		val := uint64(c.Registers.Common[rn]) + uint64(op2)
+		val := uint64(rnVal) + uint64(op2)
 		res := uint32(val)
-		c.Registers.Common[rd] = res
-		c.Registers.CPSR = (c.Registers.CPSR &^ (1 << N)) | (CPSR(res>>31) << N)
-		if val>>32 == 0x1 {
-			c.Registers.CPSR |= (1 << C)
-		} else {
-			c.Registers.CPSR &^= (1 << C)
-		}
-		if res == 0 {
-			c.Registers.CPSR |= (1 << Z)
-		} else {
-			c.Registers.CPSR &^= (1 << Z)
-		}
-		c.Registers.CPSR = (c.Registers.CPSR &^ (1 << C)) | (CPSR(carryOut) << C)
-	// ORR -> bitwise logical or between rn and op2, result stored in Rd
-	case 0xC:
-		res := c.Registers.Common[rn] | uint32(op2)
-		c.Registers.Common[rd] = res
-		if s == 1 {
-			c.Registers.CPSR = (c.Registers.CPSR &^ (1 << C)) | (CPSR(carryOut) << C)
+		signRn := (rnVal >> 31) & 0x1
+		signOp2 := (op2 >> 31) & 0x1
+		signRes := (uint32(res) >> 31) & 0x1
+
+		if s == 1 && rd != PC {
+			if val>>32 == 0x1 {
+				c.Registers.SetCPSRBit(C, 1)
+			} else {
+				c.Registers.SetCPSRBit(C, 0)
+			}
+			if res>>31 == 0x1 {
+				c.Registers.SetCPSRBit(N, 1)
+			} else {
+				c.Registers.SetCPSRBit(N, 0)
+			}
 			if res == 0 {
-				c.Registers.CPSR = (c.Registers.CPSR&^(1<<Z) | (1 << Z))
+				c.Registers.SetCPSRBit(Z, 1)
 			} else {
-				c.Registers.CPSR = (c.Registers.CPSR&^(1<<Z) | (0 << Z))
+				c.Registers.SetCPSRBit(Z, 0)
 			}
-			c.Registers.CPSR = (c.Registers.CPSR &^ (1 << N)) | (CPSR(res>>31) << N)
-		}
-	// MOV -> move op2 into rd
-	case 0xD:
-		c.Registers.Common[rd] = uint32(op2)
-		if s == 1 {
-			c.Registers.CPSR = (c.Registers.CPSR &^ (1 << C)) | (CPSR(carryOut) << C)
-			if c.Registers.Common[rd] == 0 {
-				c.Registers.CPSR = (c.Registers.CPSR&^(1<<Z) | (1 << Z))
+
+			if signRn == signOp2 && signRn != signRes {
+				c.Registers.SetCPSRBit(V, 1)
 			} else {
-				c.Registers.CPSR = (c.Registers.CPSR&^(1<<Z) | (0 << Z))
+				c.Registers.SetCPSRBit(V, 0)
 			}
-			c.Registers.CPSR = (c.Registers.CPSR &^ (1 << N)) | (CPSR(c.Registers.Common[rd]>>31) << N)
 		}
-	// Bit clear -> Rd = Rn and NOT op2
-	case 0xE:
-		res := c.Registers.Common[rn] &^ uint32(op2)
+
+	// ORR -> Rd = Rn OR op2
+	case 0xC:
+		res := rnVal | uint32(op2)
+
+		if s == 1 && rd != PC {
+			c.Registers.SetCPSRBit(C, carryOut)
+			if res>>31 == 0x1 {
+				c.Registers.SetCPSRBit(N, 1)
+			} else {
+				c.Registers.SetCPSRBit(N, 0)
+			}
+			if res == 0 {
+				c.Registers.SetCPSRBit(Z, 1)
+			} else {
+				c.Registers.SetCPSRBit(Z, 0)
+			}
+		}
 		c.Registers.Common[rd] = res
-		if s == 1 {
-			c.Registers.CPSR = (c.Registers.CPSR &^ (1 << C)) | (CPSR(carryOut) << C)
-			if c.Registers.Common[rd] == 0 {
-				c.Registers.CPSR = (c.Registers.CPSR&^(1<<Z) | (1 << Z))
+
+	// MOV -> Rd = op2
+	case 0xD:
+		res := uint32(op2)
+
+		if s == 1 && rd != PC {
+			c.Registers.SetCPSRBit(C, carryOut)
+			if res>>31 == 0x1 {
+				c.Registers.SetCPSRBit(N, 1)
 			} else {
-				c.Registers.CPSR = (c.Registers.CPSR&^(1<<Z) | (0 << Z))
+				c.Registers.SetCPSRBit(N, 0)
 			}
-			c.Registers.CPSR = (c.Registers.CPSR &^ (1 << N)) | (CPSR(c.Registers.Common[rd]>>31) << N)
+			if res == 0 {
+				c.Registers.SetCPSRBit(Z, 1)
+			} else {
+				c.Registers.SetCPSRBit(Z, 0)
+			}
 		}
-	// MVN -> Rd = not op2
+		c.Registers.Common[rd] = res
+
+	// BIC -> Rd = Rn AND NOT op2
+	case 0xE:
+		res := rnVal &^ uint32(op2)
+
+		if s == 1 && rd != PC {
+			c.Registers.SetCPSRBit(C, carryOut)
+			if res>>31 == 0x1 {
+				c.Registers.SetCPSRBit(N, 1)
+			} else {
+				c.Registers.SetCPSRBit(N, 0)
+			}
+			if res == 0 {
+				c.Registers.SetCPSRBit(Z, 1)
+			} else {
+				c.Registers.SetCPSRBit(Z, 0)
+			}
+		}
+		c.Registers.Common[rd] = res
+
+	// MVN -> Rd = NOT op2
 	case 0xF:
 		res := ^uint32(op2)
-		c.Registers.Common[rd] = res
-		if s == 1 {
-			c.Registers.CPSR = (c.Registers.CPSR &^ (1 << C)) | (CPSR(carryOut) << C)
-			if c.Registers.Common[rd] == 0 {
-				c.Registers.CPSR = (c.Registers.CPSR&^(1<<Z) | (1 << Z))
+
+		if s == 1 && rd != PC {
+			c.Registers.SetCPSRBit(C, carryOut)
+			if res>>31 == 0x1 {
+				c.Registers.SetCPSRBit(N, 1)
 			} else {
-				c.Registers.CPSR = (c.Registers.CPSR&^(1<<Z) | (0 << Z))
+				c.Registers.SetCPSRBit(N, 0)
 			}
-			c.Registers.CPSR = (c.Registers.CPSR &^ (1 << N)) | (CPSR(c.Registers.Common[rd]>>31) << N)
+			if res == 0 {
+				c.Registers.SetCPSRBit(Z, 1)
+			} else {
+				c.Registers.SetCPSRBit(Z, 0)
+			}
 		}
+		c.Registers.Common[rd] = res
 	}
 }

@@ -257,24 +257,24 @@ func isDataProcessing(opcode uint32) bool {
 
 func (c *CPU) DecodeArm32(op uint32) {
 	switch {
-	case isDataProcessing(op):
-		c.DataProcessing(op)
-	case isBranchInstruction(op):
-		c.Branch(op)
 	case isBranchAndExchangeInstruction(op):
 		c.BranchExchange(op)
-	case isBlockDataTransfer(op):
-		c.Block(op)
-	case isHalfWord(op):
-		c.HalfWord(op)
-	case isMultiply(op):
-		c.Multiply(op)
-	case isPSRTransfer(op):
-		c.PSRTransfer(op)
+	case isBranchInstruction(op):
+		c.Branch(op)
 	case isSingleDataSwap(op):
 		c.SingleDataSwap(op)
+	case isMultiply(op):
+		c.Multiply(op)
+	case isHalfWord(op):
+		c.HalfWord(op)
+	case isBlockDataTransfer(op):
+		c.Block(op)
 	case isSingleDataTransfer(op):
 		c.SingleDataTransfer(op)
+	case isPSRTransfer(op):
+		c.PSRTransfer(op)
+	case isDataProcessing(op):
+		c.DataProcessing(op)
 	default:
 		panic(fmt.Sprintf("invalid opcode at %08X, value: %08X", c.Registers.Common[PC], op))
 	}
