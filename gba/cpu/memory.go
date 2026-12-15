@@ -28,13 +28,13 @@ const (
 )
 
 type Memory struct {
-	Bios              []byte
-	EWRam             []byte
-	IWRam             []byte
-	IORegion          []byte
-	PaletteRAMRegion  []byte
-	VRAMRegion        []byte
-	OAMRegion         []byte
-	GamePakROMRegion  []byte
-	GamePakSaveRegion []byte
+	Bios              [0x4000]byte
+	EWRam             [0x40000]byte
+	IWRam             [0x8000]byte
+	IORegion          [0x400]byte
+	PaletteRAMRegion  [0x400]byte
+	VRAMRegion        [0x18000]byte
+	OAMRegion         [0x400]byte
+	GamePakROMRegion  [0x2000000]byte
+	GamePakSaveRegion [0x10000]byte
 }

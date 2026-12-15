@@ -1832,9 +1832,7 @@ func TestLoadStoreSignExtended(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			memory := &Memory{
-				EWRam: make([]byte, 256*1024),
-			}
+			memory := &Memory{}
 			c := CPU{
 				Memory:    memory,
 				Registers: &Registers{},
@@ -2007,9 +2005,7 @@ func TestLoadStoreRegisterOffset(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			memory := &Memory{
-				EWRam: make([]byte, 256*1024),
-			}
+			memory := &Memory{}
 			c := CPU{
 				Memory:    memory,
 				Registers: &Registers{},
@@ -2217,9 +2213,7 @@ func TestLoadStoreWithImmOffset(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			memory := &Memory{
-				EWRam: make([]byte, 256*1024),
-			}
+			memory := &Memory{}
 
 			c := &CPU{
 				Memory:    memory,
@@ -2405,9 +2399,7 @@ func TestLoadStoreHalfWord(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			memory := &Memory{
-				EWRam: make([]byte, 256*1024),
-			}
+			memory := &Memory{}
 
 			c := &CPU{
 				Memory:    memory,
@@ -2605,9 +2597,7 @@ func TestLoadStoreSPRelative(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			memory := &Memory{
-				EWRam: make([]byte, 256*1024),
-			}
+			memory := &Memory{}
 
 			c := &CPU{
 				Memory:    memory,
@@ -2789,9 +2779,7 @@ func TestGetRelativeAddress(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			memory := &Memory{
-				EWRam: make([]byte, 256*1024),
-			}
+			memory := &Memory{}
 
 			c := &CPU{
 				Memory:    memory,
@@ -2936,9 +2924,7 @@ func TestAddOffsetToSP(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			memory := &Memory{
-				EWRam: make([]byte, 256*1024),
-			}
+			memory := &Memory{}
 
 			c := &CPU{
 				Memory:    memory,
@@ -3154,10 +3140,7 @@ func TestPushPopRegisters(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			memory := &Memory{
-				EWRam: make([]byte, 256*1024),
-				IWRam: make([]byte, 32*1024),
-			}
+			memory := &Memory{}
 
 			c := &CPU{
 				Memory:    memory,
@@ -3402,10 +3385,7 @@ func TestMultipleLoadStore(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			memory := &Memory{
-				EWRam: make([]byte, 256*1024),
-				IWRam: make([]byte, 32*1024),
-			}
+			memory := &Memory{}
 
 			c := &CPU{
 				Memory:    memory,
@@ -3516,10 +3496,7 @@ func TestConditionalBranch(t *testing.T) {
 	)
 
 	run := func(t *testing.T, reason string, cond uint16, nzcv uint32, offset uint16, byteOffset int32, taken bool) {
-		memory := &Memory{
-			EWRam: make([]byte, 256*1024),
-			IWRam: make([]byte, 32*1024),
-		}
+		memory := &Memory{}
 
 		c := &CPU{
 			Memory:    memory,
@@ -3713,10 +3690,7 @@ func TestUnconditionalBranch(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			memory := &Memory{
-				EWRam: make([]byte, 256*1024),
-				IWRam: make([]byte, 32*1024),
-			}
+			memory := &Memory{}
 
 			c := &CPU{
 				Memory:    memory,
@@ -3757,10 +3731,7 @@ func TestUnconditionalBranch(t *testing.T) {
 }
 
 func newBLTestCPU() *CPU {
-	memory := &Memory{
-		EWRam: make([]byte, 256*1024),
-		IWRam: make([]byte, 32*1024),
-	}
+	memory := &Memory{}
 
 	c := &CPU{
 		Memory:    memory,
@@ -4084,10 +4055,7 @@ func TestSoftwareInterruptAndBreakpoint(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			memory := &Memory{
-				EWRam: make([]byte, 256*1024),
-				IWRam: make([]byte, 32*1024),
-			}
+			memory := &Memory{}
 
 			c := &CPU{
 				Memory:    memory,
@@ -4168,10 +4136,7 @@ func TestSoftwareInterruptAndBreakpoint(t *testing.T) {
 	}
 
 	t.Run("BKPT panics", func(t *testing.T) {
-		memory := &Memory{
-			EWRam: make([]byte, 256*1024),
-			IWRam: make([]byte, 32*1024),
-		}
+		memory := &Memory{}
 
 		c := &CPU{
 			Memory:    memory,

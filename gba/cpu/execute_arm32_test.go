@@ -17,10 +17,7 @@ const (
 )
 
 func newARMTestCPU(cpsr CPSR) *CPU {
-	memory := &Memory{
-		EWRam: make([]byte, 256*1024),
-		IWRam: make([]byte, 32*1024),
-	}
+	memory := &Memory{}
 
 	c := &CPU{
 		Memory:    memory,

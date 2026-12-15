@@ -1,7 +1,10 @@
 package cpu
 
 import (
+	"fmt"
 	"math/bits"
+
+	"goemu/logger"
 )
 
 func (c *CPU) handleShift(value uint32, shift ShiftType, amount uint32, shiftByRegister uint32) (uint32, uint32) {
@@ -529,6 +532,7 @@ func (c *CPU) Block(opcode uint32) {
 		up  = (opcode >> 23) & 0x1 // U = 1 -> addr moves forward (+4) else backwards (-4)
 		pre = (opcode >> 24) & 0x1 // P = 1 -> block addr starts + or -4 from base addr (depending on value of up)
 	)
+	log := logger.New()
 	ones := bits.OnesCount16(uint16(registers))
 	base := c.Registers.Common[rn]
 	baseWritten := false
@@ -570,10 +574,12 @@ func (c *CPU) Block(opcode uint32) {
 				c.Registers.Common[i] = c.Bus.Read32(startAddr)
 				startAddr += 4
 			}
+
 			registers = registers >> 1
 		}
 	} else {
 		for i := 0; i < 16; i += 1 {
+			log.Debug("Block Data Transfer", "register value", fmt.Sprintf("%x", c.Registers.Common[i]), "address", fmt.Sprintf("%x", startAddr))
 			if registers&0x1 == 1 {
 				c.Bus.Write32(startAddr, c.Registers.Common[i])
 				startAddr += 4

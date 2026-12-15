@@ -1,12 +1,25 @@
 // Types to be used to represent a ARM7TDMI CPU.
 package cpu
 
+import "fmt"
+
 type States int
 
 const (
 	ARM States = iota
 	THUMB
 )
+
+func (s States) String() string {
+	switch s {
+	case ARM:
+		return "ARM"
+	case THUMB:
+		return "THUMB"
+	default:
+		return fmt.Sprintf("States(%d)", s)
+	}
+}
 
 type ShiftType uint32
 

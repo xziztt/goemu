@@ -85,7 +85,13 @@ func isSoftwareIntrrOrBreakpoint(opcode uint16) bool {
 	return isValidMask(0b1111111100000000, opcode, 0b1101111100000000) || isValidMask(0b1111111100000000, opcode, 0b1011111000000000)
 }
 
+// DecodeThumb decodes a THUMB opcode, executes it and returns the cycles required to execute it
+// For now, return an approximate cycle count, return 1 each for n, b and m
+// n = number of words transferred
+// b = number of cycles spent in coprocessor busy-wait loop
+// m = depends on most significant byte(s) of multiplier operand
 func (c *CPU) DecodeThumb(opcode uint16) {
+	c.Registers.Common[PC] += 4
 	switch {
 	case isMoveShiftedRegister(opcode):
 		c.MoveShiftedRegister(opcode)
@@ -128,4 +134,5 @@ func (c *CPU) DecodeThumb(opcode uint16) {
 	case isSoftwareIntrrOrBreakpoint(opcode):
 		c.SoftwareInterruptAndBreakpoint(opcode)
 	}
+	c.Registers.Common[PC] += 4
 }
