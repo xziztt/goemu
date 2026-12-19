@@ -3,15 +3,19 @@ package cpu
 import (
 	"fmt"
 	"slices"
+
+	"goemu/gba/ppu"
 )
 
 type Bus struct {
 	memory *Memory
+	ppu    *ppu.PPU
 }
 
-func NewBus(memory *Memory) *Bus {
+func NewBus(memory *Memory, ppu *ppu.PPU) *Bus {
 	bus := &Bus{
 		memory: memory,
+		ppu:    ppu,
 	}
 	return bus
 }
@@ -182,9 +186,6 @@ func (b *Bus) Write8(addr uint32, val uint8) {
 		b.memory.EWRam[addr&0x3FFFF] = val
 	case 0x03:
 		b.memory.IWRam[addr&0x7FFF] = val
-
-	// Implement RAM writes
-	case 0x04:
 	case 0x05:
 		// PaletteRamRegion writes the value also into the half word aligned byte to which we are writing to
 		// figure out the offset within the region
@@ -224,7 +225,12 @@ func (b *Bus) Write16(addr uint32, val uint16) {
 		b.memory.IWRam[offset] = byte(val)
 		b.memory.IWRam[offset+1] = byte(val >> 8)
 	case 0x04:
-		// TODO: Handle based on register type
+		switch addr {
+		case 0x04000004:
+			b.ppu.WritePPU(ppu.DISPSTATAddr, val)
+		case 0x04000006:
+			b.ppu.WritePPU(ppu.VCOUNTAddr, val)
+		}
 	case 0x05:
 		offset := addr & 0x3FFF
 		b.memory.PaletteRAMRegion[offset] = byte(val)

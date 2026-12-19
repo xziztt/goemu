@@ -1,6 +1,10 @@
 package cpu
 
-import "testing"
+import (
+	"testing"
+
+	"goemu/gba/ppu"
+)
 
 const (
 	armInstrAddr = uint32(0x08000100)
@@ -18,11 +22,12 @@ const (
 
 func newARMTestCPU(cpsr CPSR) *CPU {
 	memory := &Memory{}
+	ppu := &ppu.PPU{}
 
 	c := &CPU{
 		Memory:    memory,
 		Registers: &Registers{},
-		Bus:       NewBus(memory),
+		Bus:       NewBus(memory, ppu),
 	}
 
 	for i := range c.Registers.Common {

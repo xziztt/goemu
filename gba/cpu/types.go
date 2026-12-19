@@ -77,17 +77,6 @@ const (
 	SPSR_und
 )
 
-func (r *Registers) initialize() {
-	*r = Registers{
-		Common: CommonRegisters{},
-		FIQ:    FIQRegisters{},
-		SVC:    SVCRegisters{},
-		ABT:    ABTRegisters{},
-		IRQ:    IRQRegisters{},
-		UND:    UNDRegisters{},
-	}
-}
-
 type CPSRIndex uint32
 
 const (

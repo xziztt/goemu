@@ -1,11 +1,16 @@
 package cpu
 
-import "errors"
+import (
+	"errors"
+
+	"goemu/gba/ppu"
+)
 
 type CPU struct {
 	Memory    *Memory
 	Registers *Registers
 	Bus       *Bus
+	PPU       *ppu.PPU
 }
 
 type CPUModes uint32
@@ -43,14 +48,13 @@ func ToCPUModeType(mode uint32) (CPUModes, error) {
 
 func (c *CPU) New() CPU {
 	memory := NewMemory()
+	ppu := ppu.NewPPU()
 	return CPU{
 		Memory:    memory,
 		Registers: NewRegisters(),
-		Bus:       NewBus(memory),
+		Bus:       NewBus(memory, ppu),
+		PPU:       ppu,
 	}
-}
-
-func (c *CPU) step() {
 }
 
 // This function should be called when an operation that could possibly switch mode to THUMB occurs
@@ -123,7 +127,7 @@ func (c *CPU) GetCurrentCPUMode() States {
 		return THUMB
 	case 0:
 		return ARM
-	// this would ideally never happen
+	// this would never happen
 	default:
 		panic("Invalid CPU State")
 	}

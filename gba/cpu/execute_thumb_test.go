@@ -3,6 +3,8 @@ package cpu
 import (
 	"fmt"
 	"testing"
+
+	"goemu/gba/ppu"
 )
 
 func TestMoveShiftedRegister(t *testing.T) {
@@ -1833,10 +1835,11 @@ func TestLoadStoreSignExtended(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			memory := &Memory{}
+			ppu := &ppu.PPU{}
 			c := CPU{
 				Memory:    memory,
 				Registers: &Registers{},
-				Bus:       NewBus(memory),
+				Bus:       NewBus(memory, ppu),
 			}
 
 			for index := range c.Registers.Common {
@@ -2006,10 +2009,12 @@ func TestLoadStoreRegisterOffset(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			memory := &Memory{}
+			ppu := &ppu.PPU{}
+
 			c := CPU{
 				Memory:    memory,
 				Registers: &Registers{},
-				Bus:       NewBus(memory),
+				Bus:       NewBus(memory, ppu),
 			}
 
 			for index := range c.Registers.Common {
@@ -2214,11 +2219,12 @@ func TestLoadStoreWithImmOffset(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			memory := &Memory{}
+			ppu := &ppu.PPU{}
 
-			c := &CPU{
+			c := CPU{
 				Memory:    memory,
 				Registers: &Registers{},
-				Bus:       NewBus(memory),
+				Bus:       NewBus(memory, ppu),
 			}
 
 			base := tt.base
@@ -2400,11 +2406,12 @@ func TestLoadStoreHalfWord(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			memory := &Memory{}
+			ppu := &ppu.PPU{}
 
 			c := &CPU{
 				Memory:    memory,
 				Registers: &Registers{},
-				Bus:       NewBus(memory),
+				Bus:       NewBus(memory, ppu),
 			}
 
 			base := tt.base
@@ -2598,11 +2605,12 @@ func TestLoadStoreSPRelative(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			memory := &Memory{}
+			ppu := &ppu.PPU{}
 
 			c := &CPU{
 				Memory:    memory,
 				Registers: &Registers{},
-				Bus:       NewBus(memory),
+				Bus:       NewBus(memory, ppu),
 			}
 
 			spValue := tt.sp
@@ -2780,11 +2788,12 @@ func TestGetRelativeAddress(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			memory := &Memory{}
+			ppu := &ppu.PPU{}
 
 			c := &CPU{
 				Memory:    memory,
 				Registers: &Registers{},
-				Bus:       NewBus(memory),
+				Bus:       NewBus(memory, ppu),
 			}
 
 			instrAddr := tt.instrAddr
@@ -2925,11 +2934,12 @@ func TestAddOffsetToSP(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			memory := &Memory{}
+			ppu := &ppu.PPU{}
 
 			c := &CPU{
 				Memory:    memory,
 				Registers: &Registers{},
-				Bus:       NewBus(memory),
+				Bus:       NewBus(memory, ppu),
 			}
 
 			spValue := tt.sp
@@ -3141,11 +3151,12 @@ func TestPushPopRegisters(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			memory := &Memory{}
+			ppu := &ppu.PPU{}
 
 			c := &CPU{
 				Memory:    memory,
 				Registers: &Registers{},
-				Bus:       NewBus(memory),
+				Bus:       NewBus(memory, ppu),
 			}
 
 			for i := range c.Registers.Common {
@@ -3386,11 +3397,12 @@ func TestMultipleLoadStore(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			memory := &Memory{}
+			ppu := &ppu.PPU{}
 
 			c := &CPU{
 				Memory:    memory,
 				Registers: &Registers{},
-				Bus:       NewBus(memory),
+				Bus:       NewBus(memory, ppu),
 			}
 
 			for i := range c.Registers.Common {
@@ -3497,11 +3509,12 @@ func TestConditionalBranch(t *testing.T) {
 
 	run := func(t *testing.T, reason string, cond uint16, nzcv uint32, offset uint16, byteOffset int32, taken bool) {
 		memory := &Memory{}
+		ppu := &ppu.PPU{}
 
 		c := &CPU{
 			Memory:    memory,
 			Registers: &Registers{},
-			Bus:       NewBus(memory),
+			Bus:       NewBus(memory, ppu),
 		}
 
 		for i := range c.Registers.Common {
@@ -3691,11 +3704,12 @@ func TestUnconditionalBranch(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			memory := &Memory{}
+			ppu := &ppu.PPU{}
 
 			c := &CPU{
 				Memory:    memory,
 				Registers: &Registers{},
-				Bus:       NewBus(memory),
+				Bus:       NewBus(memory, ppu),
 			}
 
 			for i := range c.Registers.Common {
@@ -3732,11 +3746,12 @@ func TestUnconditionalBranch(t *testing.T) {
 
 func newBLTestCPU() *CPU {
 	memory := &Memory{}
+	ppu := &ppu.PPU{}
 
 	c := &CPU{
 		Memory:    memory,
 		Registers: &Registers{},
-		Bus:       NewBus(memory),
+		Bus:       NewBus(memory, ppu),
 	}
 
 	for i := range c.Registers.Common {
@@ -4056,11 +4071,12 @@ func TestSoftwareInterruptAndBreakpoint(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			memory := &Memory{}
+			ppu := &ppu.PPU{}
 
 			c := &CPU{
 				Memory:    memory,
 				Registers: &Registers{},
-				Bus:       NewBus(memory),
+				Bus:       NewBus(memory, ppu),
 			}
 
 			for i := range c.Registers.Common {
@@ -4137,12 +4153,14 @@ func TestSoftwareInterruptAndBreakpoint(t *testing.T) {
 
 	t.Run("BKPT panics", func(t *testing.T) {
 		memory := &Memory{}
+		ppu := &ppu.PPU{}
 
 		c := &CPU{
 			Memory:    memory,
 			Registers: &Registers{},
-			Bus:       NewBus(memory),
+			Bus:       NewBus(memory, ppu),
 		}
+
 		c.Registers.Common[pc] = instrAddr + pcLead
 		c.Registers.CPSR = CPSR(0x0000003F)
 
