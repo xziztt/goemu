@@ -91,7 +91,7 @@ func isSoftwareIntrrOrBreakpoint(opcode uint16) bool {
 // b = number of cycles spent in coprocessor busy-wait loop
 // m = depends on most significant byte(s) of multiplier operand
 func (c *CPU) DecodeThumb(opcode uint16) {
-	c.Registers.Common[PC] += 4
+	c.Registers.Common[PC] += 8
 	switch {
 	case isMoveShiftedRegister(opcode):
 		c.MoveShiftedRegister(opcode)
@@ -134,5 +134,4 @@ func (c *CPU) DecodeThumb(opcode uint16) {
 	case isSoftwareIntrrOrBreakpoint(opcode):
 		c.SoftwareInterruptAndBreakpoint(opcode)
 	}
-	c.Registers.Common[PC] += 4
 }

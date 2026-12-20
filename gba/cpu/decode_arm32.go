@@ -256,7 +256,7 @@ func isDataProcessing(opcode uint32) bool {
 }
 
 func (c *CPU) DecodeArm32(op uint32) {
-	c.Registers.Common[PC] += 4
+	c.Registers.Common[PC] += 8
 	switch {
 	case isBranchAndExchangeInstruction(op):
 		c.BranchExchange(op)
@@ -279,5 +279,4 @@ func (c *CPU) DecodeArm32(op uint32) {
 	default:
 		panic(fmt.Sprintf("invalid opcode at %08X, value: %08X", c.Registers.Common[PC], op))
 	}
-	c.Registers.Common[PC] += 4
 }

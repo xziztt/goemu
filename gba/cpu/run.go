@@ -57,11 +57,11 @@ func (c *CPU) Step() int {
 	// if pc not changed by the instruction, update PC
 	// for THUMB, update by 2 bytes
 	// for ARM, 4 bytes
-	if c.Registers.Common[PC] == pc {
+	if c.Registers.Common[PC] == pc+8 {
 		if c.GetCurrentCPUMode() == THUMB {
-			c.Registers.Common[PC] += 2
+			c.Registers.Common[PC] = pc + 2
 		} else {
-			c.Registers.Common[PC] += 4
+			c.Registers.Common[PC] = pc + 4
 		}
 	}
 	return cycles
