@@ -11,6 +11,7 @@ type CPU struct {
 	Registers *Registers
 	Bus       *Bus
 	PPU       *ppu.PPU
+	Cycles    uint32
 }
 
 type CPUModes uint32

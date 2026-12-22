@@ -124,6 +124,9 @@ func (b *Bus) Read8(addr uint32) uint8 {
 	case 0x04:
 		// ToDo: Handle individual behavior based on register type
 		// Impl a handler and call it here instead of directly accessing memory loc
+		if addr >= 0x04000000 && addr <= 0x04000007 {
+			return b.ppu.ReadPPU(addr)
+		}
 		offset := addr - 0x04000000
 		if offset < 0x400 {
 			return uint8(b.memory.IORegion[offset])
