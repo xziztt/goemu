@@ -307,6 +307,19 @@ func (c *CPU) SingleDataTransfer(opcode uint32) {
 
 	// check the load bit, if load bit is 1, load from memory, else store
 	if load {
+		// in pre indexed mode, the addr value is addr +- offset, so in case of wb, write it back directly
+		// in case of post indexed mode, addr value is just the base address, so manually do a +- loc to the addr before write back
+		if wb {
+			if !pre {
+				if up {
+					c.Registers.Common[rn] = addr + offset
+				} else {
+					c.Registers.Common[rn] = addr - offset
+				}
+			} else {
+				c.Registers.Common[rn] = addr
+			}
+		}
 		// Check byte bit, if byte bit is 1, then transfer 8 bit else 32 bit
 		if byte {
 			// Transfer 1 byte
@@ -323,24 +336,26 @@ func (c *CPU) SingleDataTransfer(opcode uint32) {
 	} else {
 		// store
 		val := c.Registers.Common[rd]
+		if rd == PC {
+			val += 4
+		}
+		// in pre indexed mode, the addr value is addr +- offset, so in case of wb, write it back directly
+		// in case of post indexed mode, addr value is just the base address, so manually do a +- loc to the addr before write back
+		if wb {
+			if !pre {
+				if up {
+					c.Registers.Common[rn] = addr + offset
+				} else {
+					c.Registers.Common[rn] = addr - offset
+				}
+			} else {
+				c.Registers.Common[rn] = addr
+			}
+		}
 		if byte {
 			c.Bus.Write8(addr, uint8(val))
 		} else {
 			c.Bus.Write32(addr, val)
-		}
-	}
-
-	// in pre indexed mode, the addr value is addr +- offset, so in case of wb, write it back directly
-	// in case of post indexed mode, addr value is just the base address, so manually do a +- loc to the addr before write back
-	if wb {
-		if !pre {
-			if up {
-				c.Registers.Common[rn] = addr + offset
-			} else {
-				c.Registers.Common[rn] = addr - offset
-			}
-		} else {
-			c.Registers.Common[rn] = addr
 		}
 	}
 }
@@ -356,12 +371,13 @@ func (c *CPU) PSRTransfer(opcode uint32) {
 }
 
 func (c *CPU) MRS(opcode uint32) {
+	log := logger.New()
 	spsr := (opcode>>22)&0x1 == 0x1
 	rd := (opcode >> 12) & 0xF
-
 	if spsr {
 		cpuMode, err := c.GetCurrentMode()
 		if err != nil {
+			log.Debug("CPSR %x", "CPSR: ", c.Registers.CPSR)
 			panic("invalid cpu mode")
 		}
 		if cpuMode == User || cpuMode == System {
@@ -399,6 +415,8 @@ func (c *CPU) MSR(opcode uint32) {
 		writeMask |= 0xFF000000
 	}
 
+	currMode, _ := c.GetCurrentMode()
+
 	// if immediate the direct value to write will be at 0-8
 	if immediate == 1 {
 		rotate := ((opcode >> 8) & 0xF) * 2 // Rotate happen in steps of 2 bits
@@ -427,7 +445,9 @@ func (c *CPU) MSR(opcode uint32) {
 		c.Registers.CPSR = CPSR(uint32(c.Registers.CPSR&^CPSR(writeMask)) | uint32(value&writeMask))
 		if (opcode>>16)&0x1 == 1 {
 			newMode := CPUModes((value & writeMask) & 0x1F)
-			c.BankSwitch(cpuMode, newMode)
+			if newMode != currMode {
+				c.BankSwitch(cpuMode, newMode)
+			}
 		}
 	}
 }
@@ -483,13 +503,29 @@ func (c *CPU) HalfWord(opcode uint32) {
 		case STRH:
 			c.Bus.Write16(loc, uint16(c.Registers.Common[rd]))
 		}
+		// write back calculated addr into rn
+		if wb == 1 || pre != 1 {
+			if pre == 1 {
+				c.Registers.Common[rn] = loc
+			} else {
+				c.Registers.Common[rn] = base
+			}
+		}
 	} else {
+		// write back calculated addr into rn
+		if wb == 1 || pre != 1 {
+			if pre == 1 {
+				c.Registers.Common[rn] = loc
+			} else {
+				c.Registers.Common[rn] = base
+			}
+		}
 		switch operation {
 		// LDRH Rd, [Rn] -> load the value at address stored in Rn into Rd
 		case LDRH:
 			// if addr is odd, then ARM7TDMI reads the value and then does a ROR by 8 bits
 			if loc&0x1 == 1 {
-				val := bits.RotateLeft16(c.Bus.Read16(loc&^1), int(-8))
+				val := bits.RotateLeft32(uint32(c.Bus.Read16(loc&^1)), int(-8))
 				c.Registers.Common[rd] = uint32(val)
 			} else {
 				c.Registers.Common[rd] = uint32(c.Bus.Read16(loc))
@@ -510,15 +546,6 @@ func (c *CPU) HalfWord(opcode uint32) {
 			}
 		}
 	}
-
-	// write back calculated addr into rn
-	if wb == 1 || pre != 1 {
-		if pre == 1 {
-			c.Registers.Common[rn] = loc
-		} else {
-			c.Registers.Common[rn] = base
-		}
-	}
 }
 
 // LDM -> Load a block of memory into registers provided in the list (32 bit each), STM -> Store value from list of registers into memory
@@ -528,9 +555,9 @@ func (c *CPU) Block(opcode uint32) {
 		registers = (opcode & 0xFFFF)
 		load      = (opcode >> 20) & 0x1
 		wb        = (opcode >> 21) & 0x1
-		// PSR       = (opcode >> 22) & 0x1
-		up  = (opcode >> 23) & 0x1 // U = 1 -> addr moves forward (+4) else backwards (-4)
-		pre = (opcode >> 24) & 0x1 // P = 1 -> block addr starts + or -4 from base addr (depending on value of up)
+		PSR       = (opcode >> 22) & 0x1
+		up        = (opcode >> 23) & 0x1 // U = 1 -> addr moves forward (+4) else backwards (-4)
+		pre       = (opcode >> 24) & 0x1 // P = 1 -> block addr starts + or -4 from base addr (depending on value of up)
 	)
 	log := logger.New()
 	ones := bits.OnesCount16(uint16(registers))
@@ -540,10 +567,15 @@ func (c *CPU) Block(opcode uint32) {
 
 	// find starting addr offset, calc by number of bits in register mask * 4 bytes block
 	offset := uint32(ones * 4)
+	if registers == 0 {
+		// transfer PC
+		registers = 1 << 15
+		offset = 16 * 4
+	}
 	// pre = 1 -> BA is always excluded
 	if pre == 0x1 {
 		switch up {
-		// DA (Decrement After) -> do not include BA in operation
+		// DA (decrement before) -> do not include BA in operation
 		case 0x0:
 			startAddr = base - offset
 		case 0x1:
@@ -554,7 +586,7 @@ func (c *CPU) Block(opcode uint32) {
 	} else {
 		// pre = 0 -> always include BA
 		switch up {
-		// Decrement Before
+		// Decrement After
 		case 0x0:
 			startAddr = base - offset + 4
 		// Increment After
@@ -562,12 +594,31 @@ func (c *CPU) Block(opcode uint32) {
 			startAddr = base
 		}
 	}
-
-	// TODO: Handle cases where PSR bit = 1
+	hasPC := false
+	userBank := false
+	if registers>>15&0x1 == 1 {
+		hasPC = true
+	}
+	currMode, _ := c.GetCurrentMode()
+	newBase := base - offset
+	if up == 1 {
+		newBase = base + offset
+	}
 	if load == 1 {
+		// perma switch, no switch back
+
+		if PSR == 1 && !hasPC {
+			if currMode != User && currMode != System {
+				c.BankSwitch(currMode, User)
+				userBank = true
+			}
+		}
+
 		for i := 0; i < 16; i += 1 {
+
 			// check if bit is set, if yes load value into register from addr
 			if registers&0x1 == 1 {
+
 				if uint32(i) == rn {
 					baseWritten = true
 				}
@@ -577,28 +628,50 @@ func (c *CPU) Block(opcode uint32) {
 
 			registers = registers >> 1
 		}
+
+		if userBank {
+			c.BankSwitch(User, currMode)
+		}
+
+		// writeback in the current mode, unless the base was loaded
+		if wb == 1 && !baseWritten {
+			c.Registers.Common[rn] = newBase
+		}
+
+		if PSR == 1 && hasPC {
+			spsrLoc := c.Registers.GetSPSRLoc(currMode)
+			c.Registers.CPSR = CPSR(c.Registers.SPSR[spsrLoc])
+			newMode, _ := c.GetCurrentMode()
+			if newMode != currMode {
+				c.BankSwitch(currMode, newMode)
+			}
+		}
+
 	} else {
+		if PSR == 1 {
+			if currMode != User && currMode != System {
+				c.BankSwitch(currMode, User)
+				userBank = true
+			}
+		}
 		for i := 0; i < 16; i += 1 {
+			val := c.Registers.Common[i]
+			if i == PC {
+				val += 4
+			}
 			log.Debug("Block Data Transfer", "register value", fmt.Sprintf("%x", c.Registers.Common[i]), "address", fmt.Sprintf("%x", startAddr))
 			if registers&0x1 == 1 {
-				c.Bus.Write32(startAddr, c.Registers.Common[i])
+				c.Bus.Write32(startAddr, val)
 				startAddr += 4
+
+				if wb == 1 && !userBank {
+					c.Registers.Common[rn] = newBase
+				}
 			}
 			registers = registers >> 1
 		}
-	}
-
-	// handle write back to base register, if wb = 1, update base register with the end of the block addr
-	// Incrmement of decrement BA with the amount of bytes transferred and store it into base register
-	// value of pre doesn't matter here, as pre is only responsible for determining which location to access relative to the BP
-	// wb is resposilbe for calculating the new BP itself
-	// in case rn is included in the registers list to write to in load, ignore wb
-	if wb == 1 && !baseWritten {
-		switch up {
-		case 0x0:
-			c.Registers.Common[rn] = base - offset
-		case 0x1:
-			c.Registers.Common[rn] = base + offset
+		if userBank {
+			c.BankSwitch(User, currMode)
 		}
 	}
 }
@@ -1071,4 +1144,23 @@ func (c *CPU) DataProcessing(opcode uint32) {
 		}
 		c.Registers.Common[rd] = res
 	}
+}
+
+// For SWI, new mode is SVC
+func (c *CPU) SoftwareInterrupt(opcode uint32) {
+	currPC := c.Registers.Common[PC]
+	oldCPSR := c.Registers.CPSR
+
+	c.Registers.SetCPSRBit(THUMB_CPSR, 0)
+	c.Registers.SetCPSRBit(Mode, SVC)
+	c.Registers.SetCPSRBit(IRQ_CPSR, 1)
+
+	// Since we are switching into LR, write both the current LR and the SVC_LR
+	// PC is currently at +8, hence next instruction is at PC - 4
+	c.Registers.SVC[1] = currPC - 4
+	c.Registers.Common[LR] = currPC - 4
+
+	c.Registers.SPSR[SPSR_svc] = uint32(oldCPSR)
+
+	c.Registers.Common[PC] = 0x00000008
 }

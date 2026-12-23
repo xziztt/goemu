@@ -31,15 +31,16 @@ const (
 )
 
 type Registers struct {
-	Common         CommonRegisters
-	FIQ            FIQRegisters
-	SVC            SVCRegisters
-	ABT            ABTRegisters
-	IRQ            IRQRegisters
-	UND            UNDRegisters
-	UserSystemBank UserSystemBankRegisters
-	CPSR           CPSR
-	SPSR           SPSR
+	Common                CommonRegisters
+	FIQ                   FIQRegisters
+	SVC                   SVCRegisters
+	ABT                   ABTRegisters
+	IRQ                   IRQRegisters
+	UND                   UNDRegisters
+	UserSystemBank        UserSystemBankRegisters
+	CPSR                  CPSR
+	SPSR                  SPSR
+	NormalRegistersForFIQ NormalRegistersForFIQ
 }
 
 var registers *Registers
@@ -67,6 +68,8 @@ type (
 	CPSR                    uint32
 	SPSR                    [5]uint32
 	UserSystemBankRegisters [2]uint32
+	// stores banked 8-12 registers when mode switches to/from FIQ
+	NormalRegistersForFIQ [5]uint32
 )
 
 const (
@@ -110,10 +113,14 @@ func (r *Registers) GetSPSRLoc(mode CPUModes) uint32 {
 }
 
 func (r *Registers) SetCPSRBit(index CPSRIndex, val uint32) {
-	if val == 1 {
-		r.CPSR |= (1 << index)
+	if index == Mode {
+		r.CPSR = CPSR((uint32(r.CPSR) &^ 0x1F) | (val & 0x1F))
 	} else {
-		r.CPSR &^= (1 << index)
+		if val == 1 {
+			r.CPSR |= (1 << index)
+		} else {
+			r.CPSR &^= (1 << index)
+		}
 	}
 }
 

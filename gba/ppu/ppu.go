@@ -111,12 +111,12 @@ func (p *PPU) Step(currCycle uint32) {
 			p.VCOUNT = 0
 		}
 
-		if p.VCOUNT >= MaxVDrawCount {
-			// set VBLANK flags
-			p.SetDISPSTAT(VBlank, 1)
-		} else if p.VCOUNT == MaxLines-1 { // set VBLANK to 0 at according to GBATEK at 227, not 228
+		if p.VCOUNT == MaxLines-1 || p.VCOUNT < MaxVDrawCount {
 			p.SetDISPSTAT(VBlank, 0)
+		} else {
+			p.SetDISPSTAT(VBlank, 1)
 		}
+
 	}
 
 	// once hdraw is done, check if the cycle is in HBlank and update the flags in DISPSTAT

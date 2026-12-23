@@ -1,6 +1,10 @@
 package cpu
 
-import "fmt"
+import (
+	"fmt"
+
+	"goemu/logger"
+)
 
 // apply bitmask on the opcode to see if it matches the pattern for a type.
 func isMatch(opcode uint32, mask uint32, value uint32) bool {
@@ -12,7 +16,7 @@ func isBranchInstruction(opcode uint32) bool {
 }
 
 func isBranchAndExchangeInstruction(opcode uint32) bool {
-	return isMatch(opcode, 0b0000_1111_1111_1111_1111_1111_1111_1111, 0b0000_0001_0010_1111_1111_1111_1111_1111)
+	return isMatch(opcode, 0b0000_1111_1111_1111_1111_1111_1111_0000, 0b0000_0001_0010_1111_1111_1111_0001_0000)
 }
 
 func isMultiply(opcode uint32) bool {
@@ -27,8 +31,22 @@ func isSingleDataTransfer(opcode uint32) bool {
 }
 
 func isPSRTransfer(opcode uint32) bool {
-	// MRS || MSR
-	return isMatch(opcode, 0b0000_1101_1011_1111_1111_1111_1111_1111, 0b0000_0001_0000_1111_0000_0000_0000_0000) || isMatch(opcode, 0b0000_1101_0011_0000_1111_1111_1111_1111, 0b0000_0001_0010_0000_1111_1111_1111_1111)
+	isMRS := isMatch(opcode,
+		0b0000_1111_1011_1111_0000_1111_1111_1111,
+		0b0000_0001_0000_1111_0000_0000_0000_0000,
+	)
+
+	isMSRReg := isMatch(opcode,
+		0b0000_1111_1011_0000_1111_1111_1111_0000,
+		0b0000_0001_0010_0000_1111_0000_0000_0000,
+	)
+
+	isMSRImm := isMatch(opcode,
+		0b0000_1111_1011_0000_1111_0000_0000_0000,
+		0b0000_0011_0010_0000_1111_0000_0000_0000,
+	)
+
+	return isMRS || isMSRReg || isMSRImm
 }
 
 func isHalfWord(opcode uint32) bool {
@@ -47,10 +65,16 @@ func isDataProcessing(opcode uint32) bool {
 	return isMatch(opcode, 0b0000_1100_0000_0000_0000_0000_0000_0000, 0b0000_0000_0000_0000_0000_0000_0000_0000)
 }
 
+func isSoftwareInterrupt(opcode uint32) bool {
+	return isMatch(opcode, 0b0000_1111_0000_0000_0000_0000_0000_0000, 0b0000_1111_0000_0000_0000_0000_0000_0000)
+}
+
 func (c *CPU) DecodeArm32(op uint32) {
+	log := logger.New()
 	c.Registers.Common[PC] += 8
 	switch {
 	case isBranchAndExchangeInstruction(op):
+		log.Debug("isBranchAndExchangeInstruction returned true")
 		c.BranchExchange(op)
 	case isBranchInstruction(op):
 		c.Branch(op)
@@ -65,9 +89,13 @@ func (c *CPU) DecodeArm32(op uint32) {
 	case isSingleDataTransfer(op):
 		c.SingleDataTransfer(op)
 	case isPSRTransfer(op):
+		log.Debug("PSRTransfer returned true")
 		c.PSRTransfer(op)
 	case isDataProcessing(op):
+		log.Debug("Data Processing returned true")
 		c.DataProcessing(op)
+	case isSoftwareInterrupt(op):
+		c.SoftwareInterrupt(op)
 	default:
 		panic(fmt.Sprintf("invalid opcode at %08X, value: %08X", c.Registers.Common[PC], op))
 	}

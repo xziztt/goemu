@@ -16,11 +16,10 @@ func NewConfig() *Config {
 	config = &Config{}
 	biosPath, ok := os.LookupEnv("GBA_BIOS_PATH")
 	if !ok {
-		config.BiosPath = "bios.bin"
+		config.BiosPath = "./bios.bin"
 	} else {
 		config.BiosPath = biosPath
 	}
 
 	return config
-
 }

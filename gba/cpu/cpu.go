@@ -87,8 +87,10 @@ func (c *CPU) BankSwitch(oldMode CPUModes, newMode CPUModes) {
 	case User, System:
 		c.Registers.UserSystemBank = UserSystemBankRegisters([]uint32{c.Registers.Common[13], c.Registers.Common[14]})
 	case FIQ:
-		currFIQ := []uint32{c.Registers.Common[8], c.Registers.Common[9], c.Registers.Common[10], c.Registers.Common[11], c.Registers.Common[12], c.Registers.Common[13], c.Registers.Common[14]}
-		c.Registers.FIQ = FIQRegisters(currFIQ)
+		// store current values of 8-14 into FIQ
+		toBank := append([]uint32{}, c.Registers.Common[8:15]...)
+		c.Registers.FIQ = FIQRegisters(toBank)
+		copy(c.Registers.Common[8:13], c.Registers.NormalRegistersForFIQ[:])
 	case IRQ:
 		c.Registers.IRQ = IRQRegisters([]uint32{c.Registers.Common[13], c.Registers.Common[14]})
 	case SVC:
@@ -104,9 +106,9 @@ func (c *CPU) BankSwitch(oldMode CPUModes, newMode CPUModes) {
 		c.Registers.Common[SP] = c.Registers.UserSystemBank[0]
 		c.Registers.Common[LR] = c.Registers.UserSystemBank[1]
 	case FIQ:
-		for i, j := 8, 0; i <= 14 && j <= 7; i, j = i+1, j+1 {
-			c.Registers.Common[i] = c.Registers.FIQ[j]
-		}
+		copy(c.Registers.NormalRegistersForFIQ[:], c.Registers.Common[8:13])
+		copy(c.Registers.Common[8:15], c.Registers.FIQ[:])
+
 	case IRQ:
 		c.Registers.Common[SP] = c.Registers.IRQ[0]
 		c.Registers.Common[LR] = c.Registers.IRQ[1]

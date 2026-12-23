@@ -20,6 +20,22 @@ func (c *CPU) SetupWithoutBios() {
 	c.Registers.Common[PC] = 0x08000000
 }
 
+func (c *CPU) ResetWithBios() {
+	for i := range c.Registers.Common {
+		c.Registers.Common[i] = 0
+	}
+	c.Registers.SVC = SVCRegisters{}
+	c.Registers.ABT = ABTRegisters{}
+	c.Registers.FIQ = FIQRegisters{}
+	c.Registers.IRQ = IRQRegisters{}
+	c.Registers.UND = UNDRegisters{}
+	c.Registers.UserSystemBank = UserSystemBankRegisters{}
+	c.Registers.SPSR = SPSR{}
+	c.Registers.CPSR = 0x000000D3
+
+	c.Registers.Common[PC] = 0x00000000
+}
+
 func (c *CPU) LoadRom(rp string) {
 	file, err := os.ReadFile(rp)
 	if err != nil {
@@ -33,7 +49,7 @@ func (c *CPU) Step() int {
 	// for now hardcoding cycles for each instr as 3
 	// TODO: make each instruction type return appropriate timings
 	// TODO: Handle interrupts here based on IRQ
-	cycles := 3
+	c.Cycles += 3
 	mode := c.GetCurrentCPUMode()
 	pc := c.Registers.Common[PC]
 	log.Debug("CPU.Step()", "cpu mode", mode.String(), "addr", fmt.Sprintf("%x", pc))
@@ -44,13 +60,19 @@ func (c *CPU) Step() int {
 		c.DecodeThumb(op)
 	case ARM:
 		opcode := c.Bus.Read32(pc)
+		if opcode == 0 {
+			log.Debug("Opcode zero")
+			panic("temp")
+		}
 		if c.CheckCondition(opcode >> 28) {
 			log.Debug("ARM instruction opcode", "opcode", fmt.Sprintf("%x", opcode))
 			c.DecodeArm32(opcode)
 		} else {
 			log.Debug("ARM Condition false for opcode", "opcode", fmt.Sprintf("%x", opcode))
+			// read next instr
+			c.Registers.Common[PC] = pc + 4
 			// instr skipped
-			cycles = 1
+			c.Cycles += 1
 		}
 	}
 
@@ -64,7 +86,7 @@ func (c *CPU) Step() int {
 			c.Registers.Common[PC] = pc + 4
 		}
 	}
-	return cycles
+	return int(c.Cycles)
 }
 
 func (c *CPU) CheckCondition(cond uint32) bool {
@@ -88,7 +110,7 @@ func (c *CPU) CheckCondition(cond uint32) bool {
 	case 0x8:
 		return c.Registers.GetCPSRBit(C) == 1 && c.Registers.GetCPSRBit(Z) == 0
 	case 0x9:
-		return c.Registers.GetCPSRBit(C) == 0 && c.Registers.GetCPSRBit(Z) == 1
+		return c.Registers.GetCPSRBit(C) == 0 || c.Registers.GetCPSRBit(Z) == 1
 	case 0xA:
 		return c.Registers.GetCPSRBit(N) == c.Registers.GetCPSRBit(V)
 	case 0xB:

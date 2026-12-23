@@ -1,5 +1,12 @@
 package cpu
 
+import (
+	"os"
+
+	"goemu/config"
+	"goemu/logger"
+)
+
 // Memory regions available according to https://rust-console.github.io/gbatek-gbaonly/#gbamemorymap
 
 var memory *Memory
@@ -37,4 +44,15 @@ type Memory struct {
 	OAMRegion         [0x400]byte
 	GamePakROMRegion  [0x2000000]byte
 	GamePakSaveRegion [0x10000]byte
+}
+
+func (m *Memory) LoadBios() {
+	log := logger.New()
+	biosPath := config.NewConfig().BiosPath
+	log.Debug("bios path", "path:", biosPath)
+	biosFile, err := os.ReadFile(biosPath)
+	if err != nil {
+		panic("Failed to load BIOS file: " + err.Error())
+	}
+	copy(m.Bios[:], biosFile)
 }
