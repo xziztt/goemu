@@ -1,3 +1,7 @@
 # [WIP] A Golang based GBA emulator
 
-GBA Emulator written in go, tests are ai generated.
+GBA Emulator written in go
+
+
+Progress:
+- ARM tests from https://github.com/jsmolka/gba-tests passes 
