@@ -440,7 +440,7 @@ func TestHalfWord(t *testing.T) {
 	}{
 		{"LDRH aligned offset 0", armHW(1, 1, 1, 0, 1, 1, 0, shH, 0), nil, map[int]uint32{0: 0x00001234}, nil},
 		{"LDRH offset 2", armHW(1, 1, 1, 0, 1, 1, 0, shH, 2), nil, map[int]uint32{0: 0x0000ABCD}, nil},
-		{"LDRH odd address rotates", armHW(1, 1, 1, 0, 1, 1, 0, shH, 1), nil, map[int]uint32{0: 0x00003412}, nil},
+		{"LDRH odd address rotates", armHW(1, 1, 1, 0, 1, 1, 0, shH, 1), nil, map[int]uint32{0: 0x34000012}, nil},
 		{"LDRSB sign-extends a negative byte", armHW(1, 1, 1, 0, 1, 1, 0, shSB, 3), nil, map[int]uint32{0: 0xFFFFFFAB}, nil},
 		{"LDRSB positive byte", armHW(1, 1, 1, 0, 1, 1, 0, shSB, 0), nil, map[int]uint32{0: 0x00000034}, nil},
 		{"LDRSH sign-extends a negative halfword", armHW(1, 1, 1, 0, 1, 1, 0, shSH, 2), nil, map[int]uint32{0: 0xFFFFABCD}, nil},
