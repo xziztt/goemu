@@ -17,10 +17,6 @@ func TestGBATests(t *testing.T) {
 		PPU:       ppu,
 		Cycles:    0,
 	}
-	memory.LoadBios()
-	// load bios into memory
-	// testCPU.ResetWithBios()
-	// since we only need to test arm instructions here, reset registers to post bios state
 	testCPU.SetupWithoutBios()
 	testCPU.LoadRom("./artifacts/arm.gba")
 	t.Log("test")
